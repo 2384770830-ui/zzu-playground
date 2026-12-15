@@ -1,30 +1,36 @@
-# 论文转学术 PPT Skill — 使用与方法说明
+# 论文转学术 PPT：使用说明
 
-## 用途
-把论文转成结构清楚、证据可追溯、可编辑并符合模板的学术 PPT。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_ppt.py 中`。平台加载 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取带来源定位的清单/主线；
-3. 布局/编排并生成可编辑图稿或演示页；
-4. 校验图例/标注/页级映射一致性；
-5. 导出 SVG/PPTX + PDF + PNG 并检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+- `SKILL.md`：运行契约、论文主线提取、模板忠实生成、页级证据映射、讲解备注、校验与导出。
+- `scripts/paper_deck.py`：模板盘点、叙事大纲结构、基于真实版式的 deck 构建、继承/证据/密度/字号/备注重复校验、PDF/PNG 渲染。
+- `examples/minimal_demo.py`：明确标记为合成示例的最小接口演示。
+- `SUBMISSION.md`：好任务/好作品/好效果说明（本题要求）。
+- `GITHUB_URL.txt`：公开作品位置。
+
+本提交只含文本资源，不含固定案例答案或预制运行结果；平台在三个原始案例上实际加载并运行 Skill。
 
 ## 关键方法
-- **来源可追溯**：每个实体/关系/图元/要点都标注来源位置，杜绝凭空生成。
-- **主线提取（问题/方法/结果/限制）、页级主张与图表引用、模板真实套用、讲稿备注、导出渲染检查。**
-- **可编辑性**：SVG 文字为 `<text>`、图层 `<g>`、箭头 `<marker>`；PPTX 用真实文本框架与版式占位符。
-- **可核验**：`verify()` 输出检查报告；result.json 报告诚实 status、sources、uncertainty、change_records。
 
-## 最小调用示例（示意，非正式案例答案）
-`build_outline + build_deck + render_deck 示例：sections 列表含来源，导出 deck.pptx/.pdf/.png`。示意输出仅说明接口与流程，不冒充正式案例结果。
+1. **主线提取**：从论文识别问题/做法/证据/结论/限制，形成页序叙事，而非按段落顺序贴页；主结论与支撑细节分层。
+2. **页级证据映射**：每页记录 claim、要点来源、引用图/表/公式 `{kind,id,anchor}` 与论文定位，写入 `inheritance.json`，编号与正文一致。
+3. **模板忠实**：每页挂真实母版/版式，封面/正文/节页语义匹配（封面不复用于正文），标题正文写占位符，页脚配色不覆盖，正文≥12pt。
+4. **讲解备注**：与页面文字分离生成（过渡+强调+被问补充证据），verify 计算重合度抓「仅复述页面」。
+5. **校验导出**：版式继承、证据覆盖、要点密度、长句溢出、字号下限、备注重复度；LibreOffice 导出 PDF/PNG 并核对字体与版面。
 
-## 适用场景与限制
-- 适用：本课题对应场景（见 SKILL.md「何时使用」）。
-- 不适用：见 SKILL.md 的「注意区分」条目（相邻课题负责的内容不在本 Skill 范围）。
+## 最小调用
 
-## 依赖与版本
-- Python 3、python-pptx（若缺失执行 `pip install python-pptx`）、LibreOffice（平台 `office-renderer` 提供渲染）。
-- `scripts/sci_ppt.py` 依赖 python-pptx；渲染依赖 LibreOffice。
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
+```
+
+示例在 `/tmp` 生成合成论文汇报（含背景/方法/结果页、图表引用、讲解备注），输出 deck、继承与检查报告、PDF/PNG。内容标记 synthetic，非正式案例答案。
+
+## 依赖
+
+- Python 3 与 python-pptx（`pip install python-pptx`）。
+- 渲染依赖 LibreOffice（平台 `office-renderer` 提供）；缺失时仍交付 pptx 并如实记录未渲染。
+
+## 适用边界
+
+适用于论文/研究材料转学术汇报 PPT，含模板适配与起始 deck 编辑。论文精读结论生成、科研绘图设计美化、学术写作润色不在本 Skill 范围。

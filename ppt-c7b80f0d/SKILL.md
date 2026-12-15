@@ -1,84 +1,64 @@
 ---
-name: paper-to-academic-slides
-description: 把论文或研究材料转成结构清楚、证据可追溯、可编辑并符合模板要求的学术 PPT：提取研究问题/方法/结果/限制形成主线，设计页级主张与图表引用，按给定模板生成可编辑演示文件与讲稿备注，并为每页内容保留来源定位并检查导出渲染。当任务要求「论文转 PPT / 根据论文做汇报」时使用。
+name: paper-to-template-faithful-academic-slides
+description: 把论文或研究材料转为主线成立、证据可追溯、模板合规且可编辑的学术 PPT。提取研究问题/方法/证据/限制形成页序叙事，为每页保留图表编号与论文定位，生成与页面文字分离的讲解备注，在指定母版/版式内排版并校验导出渲染。适用于组会、会议、开题/结题与基金汇报的论文转 PPT 任务，支持给定模板与起始 deck 的适配编辑。
 ---
 
-# 论文转学术 PPT Skill
+# 论文转学术 PPT（模板忠实 + 证据可追溯）
 
-论文是连续叙述，PPT 是页级离散表达：一页一个主张，主张背后挂着论文里的图/表/结论，还要在给定模板里排得下、讲得通。本 Skill 把「论文 → 主线 → 页级主张 → 可编辑 PPT → 导出核验」固化为流程。核心原则：**每页一个主张，主张可回溯到论文具体位置；图表编号与正文引用一致；数值与单位不得改写；模板母版/版式真实套用；导出渲染正确**。
+论文是连续叙述，PPT 是页级离散表达：一页一个主张，主张背后挂着论文里的某张图/表/结论。本 Skill 把「论文 → 主线大纲 → 页级证据映射 → 模板忠实生成 → 讲解备注 → 校验导出」固化为可复现流程。核心原则：主线与论文贡献一致而非按段落搬运；每页可回溯到论文图/表/章节/数据；成品在指定模板与软件中可打开、播放、编辑并复跑同版式。
 
-## 何时使用
-- 输入有论文/研究材料，要求产出学术汇报 PPT（组会、开题、答辩、评审）。
-- 任务关键词：论文转 PPT、presentation、汇报、slides、deck。
-- 注意区分：本 Skill 不负责论文精读结论、科研绘图本身、学术写作润色。
+## 1. 输入与运行契约
 
-## 输入契约（执行时必读）
-1. 读 `/input/case.json`（case_id、任务、论文/材料路径、模板路径、听众/时长/页数约束、output_contract）与 `/input/task.md`。
-2. **读真实论文/材料**：PDF 用 `pdf-text-tool` 提取正文、图注、表注；图用 `pdf-render-tool` 查看；记录图表编号与正文引用位置。
-3. 若提供模板 `.pptx`，**真实读取其母版与版式**（用 python-pptx 读 slide layouts），不要丢弃。
-4. 产物写 `/app/output/`，过程写 `/app/work/`。
+1. 读 `/input/case.json` 与 `/input/task.md`，记录 `case_id`、论文材料、模板路径、可选起始 deck、听众/时长/页数、`output_contract`。
+2. 列出 `/input` 实际文件并读取：PDF 用文本与渲染工具核对（图表编号、数值、单位）；模板用 `inspect_template` 盘点；既有 deck 逐页读取。不得按文件名或标签补造内容。
+3. 过程写 `/app/work`；最终写 `/app/output`。
+4. `result.json` 含 `case_id` 与 `output_contract` 全部原字段，补 `status`、`sources`、`uncertainty`、`change_records`、`files`、`export_checks`。
+5. Skill 根目录通常 `/skills/weekly-skill`，脚本在 `scripts/`；路径不同以实际 `SKILL.md` 所在目录为根。
 
-## 工作流（严格按序）
+## 2. 论文主线提取（先大纲后排版）
 
-### 第 1 步：提取主线（先主线后分页）
-从论文提取，每项带来源定位（页/段/图号/表号）：
-- 研究问题（background + gap）
-- 方法（关键设计，压缩到必要）
-- 结果（哪些图/表支撑哪个结论）
-- 限制与结论（证据强度）
+从论文识别问题、核心做法、关键证据、结论与限制，形成页序可讲的叙事骨架，写入 `outline.json`。每个 section 记录：
 
-**硬规则**：
-- 图表编号与正文引用一致；引用图 3 时该图必须真实存在且内容对应。
-- 数值、单位、结论不得改写、取整或凭空生成；示意图不得当实验数据展示。
-- 材料矛盾/缺失时记录并在 uncertainty 说明。
+- `title`、`role`（background/method/results/discussion/limitations/conclusion）
+- `claim`：本页主张（一句话）
+- `bullets`：可讲述短语，每条带 `source`（论文章节/页码）
+- `refs`：本页引用的图/表/公式 `{kind,id,anchor}`，编号与正文一致，不引用不存在的图表
+- `notes`：讲解备注（过渡、强调点、被问到的补充证据），**不重复页面文字**
 
-### 第 2 步：页级主张与叙事顺序
-- 每页一个主张（标题即结论，正文只放支撑该主张的证据）。
-- 顺序：问题→方法→结果（按证据链）→结论与限制；图 3 与图 4 谁先出现按叙事逻辑，不按论文页码硬排。
-- 页数/时长约束：约 1 分钟 1 页；给定页数上限时优先保留核心证据页。
+主结论与支撑细节分层；示意图不得当作实验数据展示；他人结果与本文结果明确区分；数值与单位搬运不改写。
 
-### 第 3 步：生成可编辑 PPT
-用 `scripts/sci_ppt.py`（python-pptx，真实文本框架 + 备注 + 模板版式）：
+## 3. 模板忠实生成
 
-```python
-import sys; sys.path.insert(0, "/skills/weekly-skill/scripts")
-import sci_ppt
-out = sci_ppt.build_outline(case_id, "talk title", "audience", duration_min, target_slides, "paper.pdf")
-out["sections"] = [
-  {"title":"问题","bullets":[{"text":"...","source":"paper p.1"}],"notes":"..."},
-  {"title":"结果","bullets":[{"text":"图3显示...","source":"paper fig.3"}],"notes":"..."},
-]
-sci_ppt.build_deck(out, "/app/output/deck.pptx", template="/input/template.pptx")  # 有模板则传
-sci_ppt.render_deck("/app/output/deck.pptx", "/app/output/deck")   # -> PDF + PNG
-sci_ppt.verify(out, "/app/output/deck")
-```
+调用 `scripts/paper_deck.py` 的 `build_deck(outline, out, template=...)`：
 
-若 python-pptx 缺失：`pip install python-pptx`。若需改母版/版式，用真实 layout 占位符（title + body），不覆盖母版配色与页脚。
+- 每页 `slides.add_slide(layout)` 挂到模板真实版式；封面用 cover 版式、正文用 content 版式、节页用 section 版式，**封面版式不得被正文复用**。
+- 标题/正文写入占位符；页脚/配色/母版来自模板，不覆盖。
+- 保留模板的占位符、字号层级、配色与页脚规则；长标题/多图/大表格在版心内排布，不靠压小字号硬塞（正文 ≥12pt）。
+- 若有起始 deck 且任务要求适配编辑，则在其版式基础上修改并记录变更，不另起空白版式。
 
-### 第 4 步：图表与备注
-- 图表：插入真实图表（从材料提取或引用图号），不放占位图/凭空生成的曲线；图注与正文一致。
-- 备注（speaker notes）：写「这一页要强调什么/可能的追问」，不重复页面文字。
+## 4. 页级证据映射与讲解备注
 
-### 第 5 步：导出渲染检查
-- 用 LibreOffice（office-renderer）导出 PDF 与首页 PNG 预览。
-- 核对：文字无溢出、字号可读、字体未替换（无中文方框）、图片未裁切、母版/配色/页脚符合模板。
-- 用 `verify()` 核对页数≤上限、每页每个要点都有 source。
+- 每页在 `inheritance.json` 记录版式、角色、`refs`、`anchor`，使「第 N 页 ↔ 论文某图/表/章节」可逐条核对。
+- 备注写入 `notes_slide`，与页面文字分离；`verify` 计算备注与页面文字的重合度，重合过高（仅复述页面）视为缺陷。
 
-### 第 6 步：写 result.json
-读 `output_contract`，**原样复制其字段并用实际结果填充**，补充 case_id、status（success/partial/failed）、sources、uncertainty、change_records、files（deck.pptx/.pdf/.png）。**不伪造论文内容**。
+## 5. 校验与导出渲染
 
-## 异常处理
-- 论文部分缺失：只做可追溯部分，缺失在 uncertainty 说明。
-- 模板缺失：用 16:9 默认版式，change_records 记录「无模板」。
-- 字体缺失/中文方框：换可用中文字体并记录。
-- 导出失败：交付可编辑 PPTX，status=partial。
-- 预算紧张：先交付主线清晰的最小 PPT + result.json，再补图与渲染。
+`verify(outline, deck, template=...)` 检查：版式属于模板、标题/正文在占位符、每页有 anchor/refs/source、单页要点数与长句溢出风险、正文字号下限、备注重复度；输出 `deck.check.json` 与逐页记录。
 
-## 交付自检清单
-- [ ] 每页一个主张，主张可回溯到论文位置
-- [ ] 图表编号与正文引用一致，无占位图/伪造图
-- [ ] 数值与单位未改写
-- [ ] 模板母版/版式真实套用（有模板时）
-- [ ] 有讲稿备注，且不重复页面文字
-- [ ] 导出 PDF/PNG 无溢出/乱码/裁切
-- [ ] result.json 含 case_id 与 output_contract 全部字段
+`render_deck(pptx, out)` 用 LibreOffice 导出 PDF 与首页 PNG；记录渲染器与返回码；导出失败如实报告，不伪造成功。导出后核对字体未替换、图形与项目符号未崩坏。
+
+## 6. 诚实状态
+
+`status`：`success`（deck+证据映射+检查+导出齐全）、`partial`（有可用成果但列明缺失）、`failed`（无可用 deck，保留错误与已抽取大纲）。不编造分数、软件状态或论文数据。
+
+## 7. 异常与预算
+
+- 图表无法提取/公式为图片/PDF 加密：保留可证实内容，标记无法核验项。
+- 模板占位符不足：选语义最近版式并记录替代。
+- 字体缺失：用可用字体并记录替换，检查导出崩版。
+- 页数超限：合并支撑细节页、保留主线必需页。
+- 预算紧张：优先 主线大纲+证据映射 → 可编辑 deck → result.json → PDF/PNG → 美化；每次修改后重跑校验。
+
+## 8. 交付前检查
+
+逐项确认：主线与论文贡献一致；每页可回溯论文图/表/章节；图表编号与正文一致、示意图未当数据；备注与页面分离不重复；模板版式真实继承、页脚配色未覆盖；导出 PDF/PNG 真实生成且字体未崩；输出字段完整；不确定性与修改记录齐全。`examples/minimal_demo.py` 为合成示例，非正式案例答案。
