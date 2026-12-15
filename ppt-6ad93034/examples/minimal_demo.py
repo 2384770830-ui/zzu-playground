@@ -5,6 +5,7 @@ slide 3 for an advisor audience, shows the per-slide diff, rolls back, and
 renders PDF/PNG.
 """
 import sys
+import json
 from pathlib import Path
 
 SKILL_ROOT = Path(__file__).resolve().parents[1]
@@ -55,6 +56,25 @@ print({"changed_slides": [d["slide"] for d in diff["changed_slides"]]})
 se.rollback("/tmp/minimal_edit_versions", "v1", "/tmp/minimal_edit_restored.pptx")
 restored = se.diff_decks("/tmp/minimal_edit_versions/v1.pptx", "/tmp/minimal_edit_restored.pptx")
 print({"rollback_diff": restored["changed_count"]})
+
+# change log with reasons + master fingerprint; overflow guard; unavailable content
+se.snapshot(deck, "/tmp/minimal_edit_versions", "v2", reason="compressed and retargeted")
+tail = json.load(open("/tmp/minimal_edit_versions/index.json"))[-1]
+assert tail["reason"] == "compressed and retargeted" and len(tail["master_fingerprint"]) == 64
+assert tail["diff_from_previous"] and tail["diff_from_previous"]["changed_slides"] == [2, 3]
+fresh = se.build_deck(outline, "/tmp/minimal_edit_fresh.pptx", template=str(tpl_path))
+chk = se.edit_slide(fresh, 1, new_title="Retitled cover")
+assert chk["master_untouched"] is True and chk["changed_slides"] == [1]
+try:
+    se.edit_slide(fresh, 2, new_bullets=["word " * 300] * 8)
+    raise SystemExit("overflow guard failed")
+except ValueError:
+    pass
+notes = []
+recs = se.record_unavailable([{"kind": "formula_image", "where": "slide 2", "detail": "Eq.1 is a raster"}], notes)
+assert recs[0]["handling"].startswith("cited") and notes[0].startswith("[unavailable:")
+print({"change_log_reason": tail["reason"], "diff": tail["diff_from_previous"]["changed_slides"],
+       "master_untouched": chk["master_untouched"], "overflow_guard": True, "unavailable_recorded": recs[0]["kind"]})
 
 # figure insertion: redraw from sourced data, bind caption/number/unit
 chart_prs = Presentation(deck)

@@ -19,7 +19,7 @@ import tempfile
 from pathlib import Path
 
 from pptx import Presentation
-from pptx.util import Pt, Inches
+from pptx.util import Pt, Emu, Inches
 
 import matplotlib
 matplotlib.use("Agg")
@@ -119,10 +119,11 @@ def build_deck(outline, out_path, template=None, body_pt=18, title_pt=None):
 
 # ------------------------------ page-local edit ------------------------------
 def edit_slide(deck_path, slide_number, new_bullets=None, new_title=None,
-               new_notes=None, out_path=None, reason=None):
+               new_notes=None, out_path=None, reason=None, allow_overflow=False):
     """Edit exactly one slide; masters, layouts and other slides stay untouched."""
     out_path = out_path or deck_path
     prs = Presentation(deck_path)
+    master_before = _master_fingerprint(prs)
     slides = list(prs.slides)
     if not (1 <= slide_number <= len(slides)):
         raise IndexError(f"slide {slide_number} out of range (1..{len(slides)})")
@@ -132,6 +133,10 @@ def edit_slide(deck_path, slide_number, new_bullets=None, new_title=None,
         if _write_placeholder(target, "title", new_title, 24) is None:
             raise RuntimeError("slide has no title placeholder")
     if new_bullets is not None:
+        pre = estimate_edit_overflow(slide_number, list(new_bullets), deck_path)
+        if pre.get("overflow") and not allow_overflow:
+            raise ValueError(f"edit would overflow slide {slide_number} "
+                             f"({pre['lines_needed']} > {pre['lines_capacity']} lines); shorten or allow_overflow=True")
         if _write_placeholder(target, "body", list(new_bullets), 18) is None:
             raise RuntimeError("slide has no body placeholder")
     if new_notes is not None:
@@ -139,9 +144,24 @@ def edit_slide(deck_path, slide_number, new_bullets=None, new_title=None,
     prs.save(str(out_path))
     after = {i + 1: _slide_text(s) for i, s in enumerate(Presentation(out_path).slides)}
     changed = [n for n in after if after[n] != before.get(n)]
+    if changed != [slide_number]:
+        raise RuntimeError(f"edit touched slides {changed} instead of only {slide_number}")
+    master_after = _master_fingerprint(Presentation(out_path))
     return {"edited_slide": slide_number, "changed_slides": changed,
-            "master_untouched": True, "reason": reason,
+            "master_untouched": master_before == master_after, "reason": reason,
             "diff": {str(slide_number): {"before": before[slide_number], "after": after[slide_number]}}}
+
+
+def _master_fingerprint(prs):
+    """Hash of master and layout XML so we can prove edits did not touch them."""
+    import hashlib
+    from lxml import etree
+    h = hashlib.sha256()
+    for m in prs.slide_masters:
+        h.update(etree.tostring(m.element))
+        for l in m.slide_layouts:
+            h.update(etree.tostring(l.element))
+    return h.hexdigest()
 
 
 def _slide_text(slide):
@@ -166,17 +186,29 @@ def diff_decks(a_path, b_path):
 
 
 # ------------------------------ versioning -----------------------------------
-def snapshot(deck_path, version_dir, label):
+def snapshot(deck_path, version_dir, label, reason=None):
     version_dir = Path(version_dir)
     version_dir.mkdir(parents=True, exist_ok=True)
     dst = version_dir / f"{label}.pptx"
     shutil.copy2(deck_path, dst)
-    meta = {"label": label, "file": str(dst), "source": str(deck_path)}
     idx = version_dir / "index.json"
     history = json.loads(idx.read_text(encoding="utf-8")) if idx.exists() else []
+    # record what changed relative to the previous snapshot, so the index is a
+    # real change log (what changed, why) rather than a list of files
+    diff = None
+    if history:
+        prev = Path(history[-1]["file"])
+        if prev.is_file():
+            d = diff_decks(str(prev), str(deck_path))
+            diff = {"changed_slides": [x["slide"] for x in d["changed_slides"]],
+                    "changed_count": d["changed_count"]}
+    meta = {"label": label, "file": str(dst), "source": str(deck_path),
+            "reason": reason, "diff_from_previous": diff,
+            "master_fingerprint": _master_fingerprint(Presentation(str(deck_path)))}
     history.append(meta)
     idx.write_text(json.dumps(history, ensure_ascii=False, indent=2), encoding="utf-8")
     return meta
+
 
 
 def rollback(version_dir, label, restore_to):
@@ -184,7 +216,10 @@ def rollback(version_dir, label, restore_to):
     if not src.is_file():
         raise FileNotFoundError(f"snapshot not found: {src}")
     shutil.copy2(src, restore_to)
-    return {"restored_from": str(src), "restored_to": str(restore_to)}
+    d = diff_decks(str(src), str(restore_to))
+    if d["changed_count"] != 0:
+        raise RuntimeError(f"rollback not exact: {d['changed_count']} slides differ")
+    return {"restored_from": str(src), "restored_to": str(restore_to), "exact": True}
 
 
 # ------------------------------ rewrite rules --------------------------------
@@ -196,6 +231,22 @@ def compress_bullets(bullets, max_bullets=4, max_chars=80):
             t = t[:max_chars].rsplit(" ", 1)[0] + " …"
         out.append({"text": t, "source": b.get("source") if isinstance(b, dict) else None,
                     "value": b.get("value") if isinstance(b, dict) else None})
+    return out
+
+
+AUDIENCE_NOTE = {"advisor": "Lead with the decision and the risk; keep the comparison short.",
+                 "reviewer": "Lead with evidence strength and state the limitation before it is asked.",
+                 "peers": "Lead with method detail and how to reproduce the result."}
+
+
+def retarget_section(section, audience):
+    """Retarget a whole section (bullets + notes) for an audience, preserving
+    numbers, terms and figure references; the title is kept because it names the
+    content, while the notes are rewritten to match the audience."""
+    out = dict(section)
+    out["bullets"] = retarget_bullets(section.get("bullets", []), audience)
+    base = section.get("notes", "")
+    out["notes"] = (AUDIENCE_NOTE.get(audience, "") + (" " + base if base else "")).strip()
     return out
 
 
@@ -365,6 +416,65 @@ def adapt_starting_deck(start_path, out_path, edits):
 
 
 # ------------------------------ verify / render ------------------------------
+UNAVAILABLE_KINDS = ("formula_image", "figure_bitmap", "chart_no_data", "pdf_encrypted")
+
+
+def record_unavailable(items, deck_notes):
+    """Record content that could not be extracted (formula as image, bitmap figure,
+    chart without data, encrypted PDF) instead of inventing a substitute.
+
+    items: [{kind, where, detail}]; returns records appended to deck_notes and a
+    summary that result.json can report honestly.
+    """
+    records = []
+    for it in items:
+        if it.get("kind") not in UNAVAILABLE_KINDS:
+            raise ValueError(f"unknown unavailable kind: {it.get('kind')}")
+        rec = {"kind": it["kind"], "where": it.get("where"), "detail": it.get("detail"),
+               "handling": it.get("handling", "cited as original, not redrawn")}
+        records.append(rec)
+        deck_notes.append(f'[unavailable:{it["kind"]}] {it.get("where")}: {it.get("detail")} -> {rec["handling"]}')
+    return records
+
+
+def check_fonts(deck_path, available_fonts=None):
+    """Report explicitly-set fonts that are not available on this machine, so a
+    missing font is recorded instead of silently substituting and breaking layout."""
+    prs = Presentation(deck_path)
+    used = set()
+    for sl in prs.slides:
+        for sh in sl.shapes:
+            if sh.has_text_frame:
+                for para in sh.text_frame.paragraphs:
+                    for run in para.runs:
+                        if run.font.name:
+                            used.add(run.font.name)
+    if available_fonts is None:
+        try:
+            from matplotlib import font_manager
+            available_fonts = {f.name for f in font_manager.fontManager.ttflist}
+        except Exception:
+            available_fonts = None
+    missing = sorted(used - available_fonts) if available_fonts is not None else []
+    return {"fonts_used": sorted(used), "fonts_missing": missing, "checked": available_fonts is not None}
+
+
+def estimate_edit_overflow(slide_number, new_bullets, deck_path, body_pt=18, chars_per_line=None):
+    """Pre-check whether a planned bullet edit would overflow the slide's body."""
+    prs = Presentation(deck_path)
+    slide = list(prs.slides)[slide_number - 1]
+    body = next((ph for ph in slide.placeholders
+                 if ("BODY" in str(ph.placeholder_format.type) or "OBJECT" in str(ph.placeholder_format.type))), None)
+    if body is None or body.width is None or body.height is None:
+        return {"overflow": False, "reason": "no sized body placeholder"}
+    width_in = Emu(body.width).inches
+    height_in = Emu(body.height).inches
+    cpl = chars_per_line or max(8, int(52 * (18.0 / body_pt) * (width_in / 8.0)))
+    lines = sum(max(1, -(-len(b) // cpl)) for b in new_bullets)
+    cap = max(1, int(height_in * 3.2 * (18.0 / body_pt)))
+    return {"overflow": lines > cap, "lines_needed": lines, "lines_capacity": cap}
+
+
 def verify(deck_path, outline, template=None, body_pt=18):
     prs = Presentation(deck_path)
     problems = []
