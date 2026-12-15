@@ -23,7 +23,7 @@ if not demo_template.exists():
     tpl.save(str(demo_template))
 
 outline = ppt_adapt.build_outline("synthetic_demo", "Synthetic deck (interface example)",
-                                  "demo audience", 6, 4, "synthetic example")
+                                  "demo audience", 8, 5, "synthetic example")
 outline["sections"] = [
     {"title": "Background",
      "bullets": [{"text": "Synthetic point about method", "source": "synthetic p.1"}],
@@ -34,6 +34,16 @@ outline["sections"] = [
      "bullets": [{"text": "Synthetic conclusion", "source": "synthetic p.3"}]},
 ]
 path = ppt_adapt.build_deck(outline, "/tmp/minimal_demo_deck.pptx", template=str(demo_template))
+# multi-figure side-by-side on template content placeholders (synthetic images)
+from PIL import Image
+Image.new("RGB", (800, 400), (200, 60, 60)).save("/tmp/minimal_demo_wide.png")
+Image.new("RGB", (400, 800), (60, 120, 200)).save("/tmp/minimal_demo_tall.png")
+outline["sections"].append({"title": "Two figures side by side",
+                            "images": ["/tmp/minimal_demo_wide.png", "/tmp/minimal_demo_tall.png"],
+                            "captions": ["Fig.2 wide (synthetic)", "Fig.3 tall (synthetic)"],
+                            "notes": "Each figure sits in its own template placeholder."})
+path = ppt_adapt.build_deck(outline, "/tmp/minimal_demo_deck.pptx", template=str(demo_template))
+
 report = ppt_adapt.verify(outline, path, template=str(demo_template))
 print({"verify_ok": report["ok"], "slides": report["n_slides"],
        "layouts": report["template_layouts_used"]})
