@@ -1,30 +1,35 @@
-# Graphical Abstract（图形摘要）制作 Skill — 使用与方法说明
+# 来源约束的单页图形摘要：使用说明
 
-## 用途
-把论文/研究材料压缩成单页可编辑图形摘要，自洽表达研究问题、方法、核心结果与结论，编码与图例可核验。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_fig.py 中`。平台加载 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取带来源定位的清单/主线；
-3. 布局/编排并生成可编辑图稿或演示页；
-4. 校验图例/标注/页级映射一致性；
-5. 导出 SVG/PPTX + PDF + PNG 并检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+- `SKILL.md`：运行契约、面板—要点映射、单页四要素版式、数据编码与图例、可编辑导出、校验与异常处理。
+- `scripts/graphical_abstract.py`：确定性 2×2 阅读顺序面板、上图要点/仅图注分离、mini 示意/图表、Okabe–Ito 色觉友好编码、字号/溢出/来源校验、CJK 回退、SVG 局部编辑。
+- `examples/minimal_demo.py`：明确标记为合成示例的最小接口演示。
+- `GITHUB_URL.txt`：公开作品位置。
+
+本提交只含文本资源，不含固定案例答案或预制运行结果；平台在三个原始案例上实际加载并运行 Skill。
 
 ## 关键方法
-- **来源可追溯**：每个实体/关系/图元/要点都标注来源位置，杜绝凭空生成。
-- **四要素主线抽取、空间/因果关系、颜色长度面积编码、图例/比例尺/单位/条件标签、单页可复现。**
-- **可编辑性**：SVG 文字为 `<text>`、图层 `<g>`、箭头 `<marker>`；PPTX 用真实文本框架与版式占位符。
-- **可核验**：`verify()` 输出检查报告；result.json 报告诚实 status、sources、uncertainty、change_records。
 
-## 最小调用示例（示意，非正式案例答案）
-`draw_schematic 示例：问题→方法→结果→结论的因果链，导出 abstract.svg/.png/.pdf`。示意输出仅说明接口与流程，不冒充正式案例结果。
+1. **面板—要点映射**：区分上图 `key_points` 与仅图注 `caption_only`（后者只进 `.caption.md`，不画上图），避免单页过载。
+2. **阅读顺序**：question→method→result→conclusion 固定 2×2 网格，面板序号 1–4，结论强调边框作焦点；布局纯函数无随机，同输入复现结构一致。
+3. **数据编码自洽**：柱高（长度）主编码 + Okabe–Ito 颜色辅编码，灰度可读；数据点带来源、图表带单位、柱顶数值/柱底类别标签；图例只列实际使用项。
+4. **视觉层级与溢出**：字号层级总标题>面板>正文>图例，正文≥7pt；要点自动换行，超容量由 verify 报 overflow。
+5. **可编辑与导出**：一次规格导出 SVG(真实文字)+PNG(300dpi)+PDF(矢量嵌字体)+spec.json+caption.md；`edit_svg_text` 局部改标签保留结构；CJK 自动回退避免方框。
 
-## 适用场景与限制
-- 适用：本课题对应场景（见 SKILL.md「何时使用」）。
-- 不适用：见 SKILL.md 的「注意区分」条目（相邻课题负责的内容不在本 Skill 范围）。
+## 最小调用
 
-## 依赖与版本
-- Python 3、matplotlib（平台 `scientific-python` 工具提供）。
-- `scripts/sci_fig.py` 仅依赖 matplotlib，无其他第三方依赖。
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
+```
+
+示例在 `/tmp` 生成合成单页摘要（四面板、方法 mini 示意、结果柱状图带单位、仅图注分离），输出 SVG/PNG/PDF/spec/caption/检查报告并演示一次源保留编辑。内容标记 synthetic，非正式案例答案。
+
+## 依赖
+
+- Python 3 与 matplotlib（平台 `scientific-python` 提供）。
+- CJK 字体由平台 `font-discovery` 提供，脚本自动选择。SVG 局部编辑仅用标准库。
+
+## 适用边界
+
+适用于论文/基金/成果汇报的单页图形摘要生成与编辑。论文正文写作、统计分析、实验方案设计不在本 Skill 范围。
