@@ -37,6 +37,17 @@ spec["legend"] = [
     {"kind": "phosphorylates", "label": "Phosphorylation"},
     {"kind": "binds", "label": "Binding"},
 ]
+# data encodings drive real size / line width; direction-unknown edges are not arrows
+spec["nodes"][2]["value"] = 0.9
+spec["nodes"][3]["value"] = 0.3
+spec["edges"][1]["value"] = 0.9
+spec["edges"][1]["confidence"] = "high"
+spec["edges"][4]["value"] = 0.2
+spec["edges"][4]["confidence"] = "low"
+spec["encodings"] = [
+    {"channel": "node_size", "variable": "expression", "range": [0, 1], "source": "synthetic"},
+    {"channel": "line_width", "variable": "confidence", "range": [0, 1], "source": "synthetic"},
+]
 pf.draw_pathway(spec, "/tmp/minimal_pathway_demo")
 report = pf.verify(spec, "/tmp/minimal_pathway_demo")
 print({"verify_ok": report["ok"], "editable": report["svg_text_is_editable"],

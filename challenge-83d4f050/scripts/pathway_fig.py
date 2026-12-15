@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import matplotlib
+import matplotlib.colors
 matplotlib.use("Agg")
 matplotlib.rcParams.update({
     "svg.fonttype": "none",
@@ -30,6 +31,20 @@ from matplotlib.patches import FancyArrowPatch, FancyBboxPatch, Rectangle
 
 # Compartment order along the canonical signalling direction (left -> right).
 DEFAULT_COMPARTMENTS = ["extracellular", "membrane", "cytoplasm", "nucleus"]
+# Extended compartment order used when a case names organelles etc.
+EXTENDED_COMPARTMENTS = ["extracellular", "membrane", "cytoplasm", "endoplasmic reticulum",
+                         "golgi", "mitochondrion", "lysosome", "nucleus"]
+# Semantic constraints: a node type is only valid in certain compartments.
+TYPE_COMPARTMENT_RULES = {
+    "receptor": {"membrane"},
+    "ligand": {"extracellular"},
+    "tf": {"nucleus"}, "transcription_factor": {"nucleus"},
+    "gene": {"nucleus"},
+    "channel": {"membrane"}, "transporter": {"membrane"},
+}
+# Edge direction sanity: signalling flows downstream; a receptor cannot receive
+# from an intracellular kinase unless the edge is an explicit feedback.
+FORBIDDEN_EDGE_KINDS = {("receptor", "activates", "extracellular")}
 
 NODE_STYLE = {
     "gene": ("#e2efda", "#375623"), "protein": ("#e8f0fe", "#1f4e79"),
@@ -50,6 +65,7 @@ EDGE_STYLE = {
     "converts": ("#6d4c41", True, "-", ""),
     "regulates": ("#2e7d32", True, "-", ""),
     "unknown": ("#757575", False, "-", ""),
+    "direction_unknown": ("#757575", False, "--", "?"),
 }
 
 # Mechanism verb lexicon (Chinese + English) -> interaction kind.
@@ -78,7 +94,7 @@ def classify_interaction(text):
 def build_spec(case_id, title):
     return {"case_id": case_id, "title": title,
             "canvas": {"width_cm": 19.0, "height_cm": 11.0, "dpi": 300, "font_size": 9},
-            "compartments": list(DEFAULT_COMPARTMENTS),
+            "compartments": None,   # derived at layout time; set explicitly to override order
             "nodes": [], "edges": [], "complexes": [], "legend": [],
             "encodings": [], "notes": []}
 
@@ -106,7 +122,15 @@ def _layout(spec):
         rects = {n["id"]: (float(n["x"]), float(n["y"]),
                            float(n.get("w", 0.14)), float(n.get("h", 0.08))) for n in nodes}
         return rects, {}
-    comps = spec.get("compartments") or DEFAULT_COMPARTMENTS
+    referenced = {n.get("compartment", "cytoplasm") for n in nodes}
+    if spec.get("compartments"):
+        comps = list(spec["compartments"])
+    elif referenced - set(DEFAULT_COMPARTMENTS):
+        # keep the canonical signalling order (extracellular -> membrane -> cytoplasm
+        # -> organelles -> nucleus), only for compartments actually referenced
+        comps = [c for c in EXTENDED_COMPARTMENTS if c in referenced]
+    else:
+        comps = list(DEFAULT_COMPARTMENTS)
     used = [c for c in comps if any(n.get("compartment", "cytoplasm") == c for n in nodes)]
     extra = [c for c in dict.fromkeys(n.get("compartment", "cytoplasm") for n in nodes) if c not in used]
     bands = used + extra
@@ -120,9 +144,13 @@ def _layout(spec):
         members = [n for n in nodes if n.get("compartment", "cytoplasm") == comp]
         # local order: input order (stable); rows top->bottom
         nr = max(1, len(members))
+        # if nodes are data-enlarged, shrink base boxes so the scaled result still fits
+        enc_active = any(e.get("channel") == "node_size" for e in spec.get("encodings", []))
+        base_h = 0.06 if enc_active else 0.08
+        base_w_frac = 0.6 if enc_active else 0.72
         for ri, n in enumerate(members):
-            w = float(n.get("w", (x1 - x0) * 0.72))
-            h = float(n.get("h", 0.08))
+            w = float(n.get("w", (x1 - x0) * base_w_frac))
+            h = float(n.get("h", base_h))
             cx = (x0 + x1) / 2
             cy = 1 - (ri + 1) / (nr + 1)
             rects[n["id"]] = (cx - w / 2, cy - h / 2, w, h)
@@ -163,8 +191,33 @@ def _draw_bands(ax, spec, band_ranges):
                 fontsize=8, color="#546e7a", zorder=1)
 
 
-def _draw_node(ax, node, rect, fs):
+def _encoding_scale(spec, channel, value):
+    """Map a data value to a visual magnitude for a declared encoding channel.
+
+    channel: 'node_size' -> scale factor for node box; 'line_width' -> edge lw;
+    'opacity' -> alpha. Returns None when the channel is not declared."""
+    enc = next((e for e in spec.get("encodings", []) if e.get("channel") == channel), None)
+    if enc is None or value is None:
+        return None
+    lo, hi = enc.get("range", [0, 1])
+    v = float(value)
+    if channel == "node_size":
+        return 0.75 + 0.5 * min(1, max(0, (v - lo) / (hi - lo))) if hi > lo else 1.0
+    if channel == "line_width":
+        return 1.0 + 1.6 * min(1, max(0, (v - lo) / (hi - lo))) if hi > lo else 1.3
+    if channel == "opacity":
+        return 0.4 + 0.6 * min(1, max(0, (v - lo) / (hi - lo))) if hi > lo else 1.0
+    return None
+
+
+def _draw_node(ax, node, rect, fs, spec=None):
     x, y, w, h = rect
+    # node_size encoding: grow the box around its centre by the scaled factor
+    scale = _encoding_scale(spec or {}, "node_size", node.get("value"))
+    if scale and scale != 1.0:
+        cx, cy = x + w / 2, y + h / 2
+        w, h = w * scale, h * scale
+        x, y = cx - w / 2, cy - h / 2
     typ = node.get("type", "protein")
     fc, ec = NODE_STYLE.get(typ, NODE_STYLE["default"])
     box = FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.006,rounding_size=0.012",
@@ -189,7 +242,10 @@ def _draw_edge(ax, spec, edge, rects, fs):
     kind = edge.get("kind") or classify_interaction(edge.get("label", ""))
     color, directed, ls, tag = EDGE_STYLE.get(kind, EDGE_STYLE["unknown"])
     color = edge.get("color", color)
-    lw = edge.get("line_width", 1.3)
+    lw = edge.get("line_width") or _encoding_scale(spec, "line_width", edge.get("value")) or 1.3
+    alpha = _encoding_scale(spec, "opacity", edge.get("value"))
+    if alpha is not None:
+        color = matplotlib.colors.to_rgba(color, alpha)
     ca, cb = _center(rects[a]), _center(rects[b])
     start, end = _boundary(rects[a], cb), _boundary(rects[b], ca)
     feedback = _is_feedback(spec, a, b)
@@ -213,12 +269,24 @@ def _draw_edge(ax, spec, edge, rects, fs):
     text = edge.get("label", "")
     if tag and tag not in text:
         text = (text + " " + tag).strip()
+    conf = edge.get("confidence")
+    if conf and conf not in text:
+        text = (text + f" [{conf}]").strip()
     if text:
-        mx, my = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
-        off = 0.05 if feedback else 0.018
-        ax.text(mx, my + off, text, ha="center", va="center",
+        # Place the label on the first third of the edge (near the source), where it
+        # is least likely to cover the target node; shorten long labels hard.
+        dx, dy = end[0] - start[0], end[1] - start[1]
+        L = math.hypot(dx, dy) or 1
+        t = 0.3 if L > 0.12 else 0.5
+        mx, my = start[0] + t * dx, start[1] + t * dy
+        max_chars = int(22 * (fs / 9))
+        if len(text) > max_chars:
+            text = text[:max_chars].rstrip() + "…"
+        px, py = -dy / L, dx / L
+        off = 0.04 if feedback else 0.02
+        ax.text(mx + px * off, my + py * off, text, ha="center", va="center",
                 fontsize=edge.get("font_size", fs - 1), color="#333333",
-                bbox=dict(fc="white", ec="none", pad=0.8, alpha=0.9), zorder=5)
+                bbox=dict(fc="white", ec="none", pad=0.6, alpha=0.95), zorder=5)
 
 
 def _draw_complexes(ax, spec, rects):
@@ -294,7 +362,7 @@ def draw_pathway(spec, out_prefix):
         _draw_edge(ax, spec, e, rects, fs)
     for n in spec.get("nodes", []):
         if n["id"] in rects:
-            _draw_node(ax, n, rects[n["id"]], fs)
+            _draw_node(ax, n, rects[n["id"]], fs, spec)
     _legend(ax, spec)
     fig.tight_layout()
     return _save(fig, spec, out_prefix)
@@ -333,6 +401,51 @@ def verify(spec, out_prefix):
     for enc in spec.get("encodings", []):
         if not enc.get("source"):
             problems.append(f'encoding {enc.get("channel")} lacks source')
+        if enc.get("channel") not in ("node_size", "line_width", "opacity"):
+            problems.append(f'encoding channel not renderable: {enc.get("channel")}')
+        # declared encoding must actually be used by some element
+        ch = enc.get("channel")
+        used = any(n.get("value") is not None for n in nodes) if ch == "node_size" else \
+               any(e.get("value") is not None for e in spec.get("edges", []))
+        if not used:
+            problems.append(f'encoding {ch} declared but no element carries a value')
+    # Semantic compartment constraints (task: transmembrane receptors in the membrane,
+    # transcription factors and genes in the nucleus).
+    for n in nodes:
+        allowed = TYPE_COMPARTMENT_RULES.get(n.get("type", ""))
+        comp = n.get("compartment", "cytoplasm")
+        if allowed and comp not in allowed:
+            problems.append(f'{n.get("type")} "{n.get("id")}" placed in "{comp}" but must be in {sorted(allowed)}')
+    # An edge from extracellular to an intracellular compartment must pass through
+    # a membrane node; otherwise the drawing implies the ligand crosses the bilayer.
+    order = {c: i for i, c in enumerate(EXTENDED_COMPARTMENTS)}
+    comp_of = {n["id"]: n.get("compartment", "cytoplasm") for n in nodes}
+    node_type = {n["id"]: n.get("type", "protein") for n in nodes}
+    membrane_nodes = {n["id"] for n in nodes if n.get("compartment") == "membrane"}
+    for e in spec.get("edges", []):
+        a, b = e.get("from"), e.get("to")
+        if a in comp_of and b in comp_of and e.get("kind") not in ("translocates",):
+            ca, cb = comp_of[a], comp_of[b]
+            if ca == "extracellular" and cb not in ("extracellular", "membrane") and not membrane_nodes:
+                problems.append(f'edge {a}->{b} crosses the membrane without any membrane node')
+    # A symbol may legitimately appear as a gene AND a protein, but only as two
+    # distinct nodes with distinct ids; a single node cannot be both. Also flag a
+    # symbol that appears as two nodes with the same type (duplicate, not a split).
+    by_label = {}
+    for n in nodes:
+        by_label.setdefault((n.get("label", "")).lower(), []).append(n)
+    for label, group in by_label.items():
+        types = [g.get("type", "protein") for g in group]
+        if len(group) == 1 and types[0] in ("gene", "protein"):
+            continue   # unambiguous single node
+        if len(group) > 1 and len(set(types)) == len(types):
+            continue   # proper split: gene node + protein node with different ids
+        if len(group) > 1:
+            problems.append(f'symbol "{group[0].get("label")}" has {len(group)} nodes of types {types}; '
+                            'same-type duplicates should be merged, gene/protein must be distinct nodes')
+    for n in nodes:
+        if n.get("type") not in ("gene", "protein") and "gene" in str(n.get("also_type", "")):
+            problems.append(f'node {n.get("id")} cannot be both gene and protein')
     for cx in spec.get("complexes", []):
         if not cx.get("source"):
             problems.append(f'complex {cx.get("id")} lacks source')
@@ -340,10 +453,21 @@ def verify(spec, out_prefix):
             if m not in ids:
                 problems.append(f'complex unknown member {m}')
     rects, _ = _layout(spec)
+    # apply the same node_size scaling the renderer uses, so overlaps caused by
+    # data-driven enlargement are detected rather than only layout-time overlaps
+    scaled = {}
+    for nid, (x, y, w, h) in rects.items():
+        n = next((q for q in nodes if q["id"] == nid), {})
+        sc = _encoding_scale(spec, "node_size", n.get("value"))
+        if sc and sc != 1.0:
+            cx, cy = x + w / 2, y + h / 2
+            w, h = w * sc, h * sc
+            x, y = cx - w / 2, cy - h / 2
+        scaled[nid] = (x, y, w, h)
     for i, a in enumerate(ids):
         for b in ids[i + 1:]:
-            if a in rects and b in rects and _overlap(rects[a], rects[b]):
-                problems.append(f'overlapping nodes {a},{b}')
+            if a in scaled and b in scaled and _overlap(scaled[a], scaled[b]):
+                problems.append(f'overlapping nodes {a},{b} (after node_size scaling)')
     files = [out_prefix + x for x in (".svg", ".png", ".pdf", ".spec.json")]
     for p in files:
         if not os.path.isfile(p) or os.path.getsize(p) == 0:
@@ -359,7 +483,9 @@ def verify(spec, out_prefix):
                 problems.append("SVG has no editable text")
         except ET.ParseError as exc:
             problems.append(f'invalid SVG: {exc}')
-    report = {"ok": not problems, "problems": problems,
+    uncertain = [f'{e.get("from")}->{e.get("to")}' for e in spec.get("edges", [])
+                 if e.get("kind") == "direction_unknown"]
+    report = {"ok": not problems, "problems": problems, "direction_uncertain_edges": uncertain,
               "n_nodes": len(nodes), "n_edges": len(spec.get("edges", [])),
               "n_legend": len(spec.get("legend", [])),
               "svg_text_is_editable": editable, "files": files}
