@@ -1,30 +1,37 @@
-# 学术 PPT 生成与编辑 Skill — 使用与方法说明
+# 学术 PPT 生成与编辑：使用说明
 
-## 用途
-生成与编辑学术演示页面：页级要点控制、图表插入、迭代改稿不破坏母版，交付渲染预览与来源映射。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_ppt.py 中`。平台加载 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取带来源定位的清单/主线；
-3. 布局/编排并生成可编辑图稿或演示页；
-4. 校验图例/标注/页级映射一致性；
-5. 导出 SVG/PPTX + PDF + PNG 并检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+- `SKILL.md`：运行契约、页序骨架、页级定向编辑、版本迭代、校验导出与异常处理。
+- `scripts/slide_edit.py`：模板忠实成稿、页级编辑（压缩/换受众/改标题备注）、逐页 diff、快照/回退、校验与 PDF/PNG 渲染。
+- `examples/minimal_demo.py`：明确标记为合成示例的最小接口演示。
+- `SUBMISSION.md`：好任务/好作品/好效果说明（本题要求）。
+- `GITHUB_URL.txt`：公开作品位置。
+
+本提交只含文本资源，不含固定案例答案或预制运行结果；平台在三个原始案例上实际加载并运行 Skill。
 
 ## 关键方法
-- **来源可追溯**：每个实体/关系/图元/要点都标注来源位置，杜绝凭空生成。
-- **每页≤5要点一个主结论、图表与结论对应、改一页不破坏母版与其他页、导出无溢出/乱码。**
-- **可编辑性**：SVG 文字为 `<text>`、图层 `<g>`、箭头 `<marker>`；PPTX 用真实文本框架与版式占位符。
-- **可核验**：`verify()` 输出检查报告；result.json 报告诚实 status、sources、uncertainty、change_records。
 
-## 最小调用示例（示意，非正式案例答案）
-`build_deck 生成 + 编辑已有 deck 时仅改目标页，导出 deck.pptx/.pdf/.png`。示意输出仅说明接口与流程，不冒充正式案例结果。
+1. **页级定向编辑**：`edit_slide` 只改目标页占位符与备注，返回实际变更页列表与前后 diff；母版、版式、其他页不动，避免「改一页坏全稿」。
+2. **按指令改写**：`compress_bullets` 压缩；`retarget_bullets` 换受众；`expand_bullets` 只追加带来源要点（无来源/超上限即拒绝）；`translate_bullets` 中→英保留数字、符号、图表引用，词表外未译项如实返回不臆造。
+3. **图表插入**：`insert_chart` 仅用带来源的真实数据点重绘柱/线图并绑定图注、编号与单位；`cite_original` 模式在无法取数时只引用原图、不插臆造曲线。
+4. **数值绑定来源**：bullet 可带 `value`，成稿与改写从 source 取值，不按印象重打；图注与编号与论文一致。
+5. **版本迭代**：`snapshot` 每轮快照、`diff_decks` 逐页比对、`rollback` 恢复到任意快照（恢复后 diff 为零）；`change_records` 记录改了哪页、为什么。
+6. **模板忠实与校验**：每页挂真实版式（封面不复用于正文）、标题正文写占位符、正文≥12pt、单页≤7条；`verify` 查版式归属、证据锚点、密度与字号；LibreOffice 导出 PDF/PNG。
 
-## 适用场景与限制
-- 适用：本课题对应场景（见 SKILL.md「何时使用」）。
-- 不适用：见 SKILL.md 的「注意区分」条目（相邻课题负责的内容不在本 Skill 范围）。
+## 最小调用
 
-## 依赖与版本
-- Python 3、python-pptx（若缺失执行 `pip install python-pptx`）、LibreOffice（平台 `office-renderer` 提供渲染）。
-- `scripts/sci_ppt.py` 依赖 python-pptx；渲染依赖 LibreOffice。
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
+```
+
+示例在 `/tmp` 生成合成演示稿，演示快照→压缩第 2 页→换受众改写第 3 页→逐页 diff→回退，并演示真实数据重绘图表、扩写/翻译改写、起始 deck 适配，最后导出 PDF/PNG。内容标记 synthetic，非正式案例答案。
+
+## 依赖
+
+- Python 3 与 python-pptx（`pip install python-pptx`）。
+- 渲染依赖 LibreOffice（平台 `office-renderer` 提供）；缺失时仍交付 pptx 并如实记录未渲染。
+
+## 适用边界
+
+适用于论文/研究材料转学术 PPT 及其多轮编辑迭代。论文精读综述、绘图算法本身、文字润色与 PPT 软件开发不在本 Skill 范围。
