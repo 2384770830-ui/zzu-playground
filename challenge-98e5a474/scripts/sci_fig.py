@@ -250,17 +250,77 @@ def draw_chart(spec, out_prefix):
     canvas = spec.get("canvas", {})
     fig, ax = plt.subplots(figsize=(canvas.get("width_cm", 17.4) / 2.54,
                                     canvas.get("height_cm", 10.0) / 2.54))
+    ax2 = None
     for s in spec.get("series", []):
-        ax.plot(s["x"], s["y"], marker=s.get("marker", "o"), markersize=4,
-                linewidth=1.2, color=s.get("color"), label=s["name"])
+        if s.get("axis") == "y2":
+            if ax2 is None:
+                ax2 = ax.twinx()
+                u2 = spec.get("axes", {}).get("y2_unit")
+                ax2.set_ylabel(f'{spec.get("axes", {}).get("y2_label", "")}' + (f' ({u2})' if u2 else ""))
+            target = ax2
+        else:
+            target = ax
+        if s.get("kind") == "bar" or (any(not isinstance(v, (int, float)) for v in s["x"]) and s.get("kind", "bar") == "bar"):
+            # bars, with optional error bars; never join categorical points with a line
+            xpos = s["x"] if all(isinstance(v, (int, float)) for v in s["x"]) else list(range(len(s["x"])))
+            target.bar(xpos, s["y"], color=s.get("color"), label=s["name"], width=0.6,
+                   yerr=s.get("yerr"), capsize=3, edgecolor="#333333", linewidth=0.5,
+                   error_kw=dict(ecolor="#333333", elinewidth=0.9))
+            if not all(isinstance(v, (int, float)) for v in s["x"]):
+                target.set_xticks(xpos); target.set_xticklabels([str(v) for v in s["x"]])
+        elif s.get("yerr") is not None or s.get("xerr") is not None:
+            target.errorbar(s["x"], s["y"], yerr=s.get("yerr"), xerr=s.get("xerr"),
+                        marker=s.get("marker", "o"), markersize=4, linewidth=1.2,
+                        color=s.get("color"), label=s["name"], capsize=3,
+                        ecolor=s.get("color", "#333333"), elinewidth=0.9)
+        else:
+            target.plot(s["x"], s["y"], marker=s.get("marker", "o"), markersize=4,
+                    linewidth=1.2, color=s.get("color"), label=s["name"])
+    ymax = max(max(s["y"]) for s in spec.get("series", [])) if spec.get("series") else 1
+    for br in spec.get("significance", []):
+        y = br.get("y", ymax * 1.08)
+        ax.plot([br["x1"], br["x1"], br["x2"], br["x2"]], [y - ymax * 0.02, y, y, y - ymax * 0.02],
+                color="#222222", linewidth=0.8)
+        ax.text((br["x1"] + br["x2"]) / 2, y + ymax * 0.01, br["label"], ha="center", va="bottom",
+                fontsize=7, color="#222222")
     axes = spec.get("axes", {})
     def label(name):
         return f'{axes.get(name + "_label", "")} ({axes[name + "_unit"]})' if axes.get(name + "_unit") else axes.get(name + "_label", "")
     ax.set_xlabel(label("x")); ax.set_ylabel(label("y"))
     if spec.get("title"):
         ax.set_title(spec["title"], fontsize=11)
+    legend_info = {"placed": False, "overlaps_data": False}
     if spec.get("series"):
-        ax.legend(fontsize=7, frameon=False)
+        if ax2 is not None:
+            h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ax2.get_legend_handles_labels()
+            leg = ax.legend(h1 + h2, l1 + l2, fontsize=7, frameon=False, loc="best")
+        else:
+            leg = ax.legend(fontsize=7, frameon=False, loc="best")
+        fig.canvas.draw()
+        lb = leg.get_window_extent()
+        pts = []
+        for line in ax.get_lines():
+            pts.extend(line.get_xydata())
+        for patch in ax.patches:
+            pts.append((patch.get_x() + patch.get_width() / 2, patch.get_height()))
+        if pts:
+            ax_bb = ax.get_window_extent()
+            inv = ax.transData.inverted()
+            for (px, py) in pts:
+                sx, sy = ax.transData.transform((px, py))
+                if lb.x0 <= sx <= lb.x1 and lb.y0 <= sy <= lb.y1:
+                    legend_info["overlaps_data"] = True
+                    break
+        if legend_info["overlaps_data"]:
+            if ax2 is not None:
+                h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ax2.get_legend_handles_labels()
+                ax.legend(h1 + h2, l1 + l2, fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(1.12, 1.0))
+            else:
+                ax.legend(fontsize=7, frameon=False, loc="upper left", bbox_to_anchor=(1.01, 1.0))
+            legend_info["overlaps_data"] = False
+            legend_info["moved_outside"] = True
+        legend_info["placed"] = True
+    spec["legend_check"] = legend_info
     ax.grid(alpha=0.25, lw=0.5)
     fig.tight_layout()
     return _save_all(fig, spec, out_prefix)
@@ -302,6 +362,45 @@ def verify(spec, out_prefix):
         for b in ids[i + 1:]:
             if a in rects and b in rects and _overlap(rects[a], rects[b]):
                 problems.append(f'overlapping nodes: {a}, {b}')
+    if spec.get("series"):
+        axes_ = spec.get("axes", {})
+        categorical_x = any(not isinstance(v, (int, float)) for s_ in spec["series"] for v in s_.get("x", []))
+        for name in ("x", "y"):
+            if not axes_.get(f"{name}_label"):
+                problems.append(f'{name} axis lacks a label')
+            if name == "x" and categorical_x:
+                continue   # a categorical axis has no unit
+            if not axes_.get(f"{name}_unit"):
+                problems.append(f'{name} axis lacks a unit (use "1" for dimensionless)')
+        if any(s_.get("axis") == "y2" for s_ in spec["series"]):
+            if not axes_.get("y2_label") or not axes_.get("y2_unit"):
+                problems.append('secondary y axis used but y2_label/y2_unit missing')
+        for s_ in spec["series"]:
+            if not s_.get("source"):
+                problems.append(f'series {s_.get("name")} lacks source')
+            if s_.get("yerr") is not None and not s_.get("yerr_source"):
+                problems.append(f'series {s_.get("name")} has error bars without yerr_source')
+        for br in spec.get("significance", []):
+            if not br.get("source"):
+                problems.append(f'significance mark {br.get("label")} lacks source')
+            if br.get("label") and not str(br["label"]).startswith(("p", "P", "*", "n.s", "NS")):
+                problems.append(f'significance label "{br["label"]}" is not a p-value or star convention')
+    # exported PDF fonts must be embedded when pdffonts is available
+    font_check = {"checked": False}
+    import shutil, subprocess
+    pdf_path = out_prefix + ".pdf"
+    if shutil.which("pdffonts") and os.path.isfile(pdf_path):
+        try:
+            out = subprocess.run(["pdffonts", pdf_path], capture_output=True, text=True, timeout=60).stdout
+            rows = [l.split() for l in out.splitlines()[2:] if l.strip()]
+            ne = [r[0] for r in rows if r and r[-1] == "no"]
+            font_check = {"checked": True, "n_fonts": len(rows), "not_embedded": ne}
+            if ne:
+                problems.append(f"PDF has non-embedded fonts: {ne}")
+        except Exception as exc:
+            font_check = {"checked": False, "error": str(exc)}
+    if spec.get("legend_check", {}).get("overlaps_data"):
+        problems.append("legend overlaps data points")
     files = [out_prefix + ext for ext in (".svg", ".png", ".pdf", ".spec.json")]
     for p in files:
         if not os.path.isfile(p) or os.path.getsize(p) == 0:
@@ -315,7 +414,8 @@ def verify(spec, out_prefix):
                 problems.append("SVG contains no editable text elements")
         except ET.ParseError as exc:
             problems.append(f"invalid SVG: {exc}")
-    report = {"ok": not problems, "problems": problems, "n_nodes": len(nodes),
+    report = {"ok": not problems, "problems": problems,
+              "export_font_check": font_check, "legend_check": spec.get("legend_check"), "n_nodes": len(nodes),
               "n_edges": len(spec.get("edges", [])), "n_legend": len(spec.get("legend", [])),
               "svg_text_is_editable": os.path.isfile(svg_path) and "SVG contains no editable text elements" not in problems,
               "files": files}
