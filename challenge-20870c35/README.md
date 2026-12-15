@@ -1,30 +1,37 @@
-# 学术汇报内容组织 Skill — 使用与方法说明
+# 按听众与时长组织学术汇报：使用说明
 
-## 用途
-按目标、听众、时长、页数组织学术汇报内容：叙事顺序、页级重点、图表引用与问答准备。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_ppt.py 中`。平台加载 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取带来源定位的清单/主线；
-3. 布局/编排并生成可编辑图稿或演示页；
-4. 校验图例/标注/页级映射一致性；
-5. 导出 SVG/PPTX + PDF + PNG 并检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+- `SKILL.md`：运行契约、报告目标→可检查目标、听众→内容深度、时长→页数与秒数、叙事与逐页重点、问答准备、生成校验导出。
+- `scripts/talk_plan.py`：听众画像、时长预算与页数推导、逐页秒数、主张压缩与保真检查、证据强度绑定、Q&A 口径一致性、模板忠实成稿与校验。
+- `examples/minimal_demo.py`：明确标记为合成示例的最小接口演示。
+- `SUBMISSION.md`：好任务/好作品/好效果说明（本题要求）。
+- `GITHUB_URL.txt`：公开作品位置。
+
+本提交只含文本资源，不含固定案例答案或预制运行结果；平台在三个原始案例上实际加载并运行 Skill。
 
 ## 关键方法
-- **来源可追溯**：每个实体/关系/图元/要点都标注来源位置，杜绝凭空生成。
-- **目标/听众/时长画像、叙事顺序、页数≈时长、图表公式编号对应、备注问答准备。**
-- **可编辑性**：SVG 文字为 `<text>`、图层 `<g>`、箭头 `<marker>`；PPTX 用真实文本框架与版式占位符。
-- **可核验**：`verify()` 输出检查报告；result.json 报告诚实 status、sources、uncertainty、change_records。
 
-## 最小调用示例（示意，非正式案例答案）
-`build_outline（含 audience/duration/target_slides）+ build_deck + render_deck，导出 deck.pptx/.pdf/.png`。示意输出仅说明接口与流程，不冒充正式案例结果。
+1. **目标约束**：`goal` 绑定必需叙事角色与结论强度上限；缺角色、超强度直接报错。
+2. **听众约束**：5 类听众画像决定背景比例、术语解释深度、证据深度；背景占比超限、缺术语解释、缺量化证据均被标记。
+3. **时长约束**：`plan_slide_count` 扣除问答与缓冲后推导内容页数；每页按角色分配秒数；页数与总秒数双校验，页数与讲述时长不能脱节。
+4. **逐页重点**：`make_claim` 把一段源文字压成一句可讲结论，保留原文数字与图表引用；`check_claim_fidelity` 拒绝臆造数字；`evidence="strong"` 必须附表/图/公式/数据引用。
+5. **问答准备**：机制/数据/对照/局限四类，绑定可引用页与备用页；答案数字必须出现在引用页、引用图表必须在该页 refs 中，保证口径一致。
+6. **成稿**：封面/正文挂模板真实版式（封面不复用于正文）、标题正文写占位符、正文≥12pt、标题标注 `[strong|moderate|weak]`、备注写入主张/强度/锚点/秒数；`verify_deck` 校验版式与备注。
 
-## 适用场景与限制
-- 适用：本课题对应场景（见 SKILL.md「何时使用」）。
-- 不适用：见 SKILL.md 的「注意区分」条目（相邻课题负责的内容不在本 Skill 范围）。
+## 最小调用
 
-## 依赖与版本
-- Python 3、python-pptx（若缺失执行 `pip install python-pptx`）、LibreOffice（平台 `office-renderer` 提供渲染）。
-- `scripts/sci_ppt.py` 依赖 python-pptx；渲染依赖 LibreOffice。
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
+```
+
+示例在 `/tmp` 生成 10 分钟答辩汇报：推导 4 页预算、压缩主张并验证保真、绑定 strong 证据、准备 Q&A、构建 deck，并演示「strong 无量化引用被拒」。内容标记 synthetic，非正式案例答案。
+
+## 依赖
+
+- Python 3 与 python-pptx（`pip install python-pptx`）。
+- 渲染依赖 LibreOffice（平台 `office-renderer` 提供）；缺失时仍交付 pptx 并如实记录未渲染。
+
+## 适用边界
+
+适用于从已有论文/材料到可讲页面的组织与交付，覆盖组会、答辩、评审、合作者同步与会议报告。论文精读、学术写作成稿与科研绘图素材生产不在本 Skill 范围。
