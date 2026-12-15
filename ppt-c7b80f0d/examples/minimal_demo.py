@@ -39,6 +39,23 @@ outline["sections"] = [
      "notes": "Highlight the comparison; do not overclaim beyond Table 1."},
 ]
 path = pd.build_deck(outline, "/tmp/minimal_paper_deck.pptx", template=str(tpl_path))
+# paper registry guards against citing non-existent figures and invented numbers
+outline["registry"] = pd.paper_registry(figures=["Fig.1", "Fig.2"], tables=["Table 1"],
+                                        facts=["71.3", "84.9"])
+bad = pd.build_outline("synthetic_bad", "Bad talk", "peers", 8, 5, "synthetic")
+bad["registry"] = outline["registry"]
+bad["sections"] = [{"title": "Results", "role": "results",
+                    "bullets": [{"text": "Accuracy 99.9 (Fig.9)", "source": "synthetic"}],
+                    "anchor": "synthetic", "notes": "Transition. Emphasise. If asked see backup."}]
+bad_report = pd.verify(bad, pd.build_deck(bad, "/tmp/minimal_paper_bad.pptx"))
+print({"registry_rejects": bad_report["problems"][:2]})
+
+# paragraph -> speakable bullets with numbers preserved
+para = ("We evaluated on three benchmarks. Our method reaches 84.9% accuracy versus 71.3% (Table 1). "
+        "Ablation in Fig.2 shows the gain comes from module X.")
+conv = pd.paragraph_to_bullets(para, source="synthetic §4")
+print({"bullets": len(conv["bullets"]), "numbers_kept": conv["preserved_numbers"]})
+
 report = pd.verify(outline, path, template=str(tpl_path))
 print({"verify_ok": report["ok"], "slides": report["n_slides"]})
 for s in report["per_slide"]:

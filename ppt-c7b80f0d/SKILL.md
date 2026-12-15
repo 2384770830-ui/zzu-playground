@@ -27,6 +27,14 @@ description: 把论文或研究材料转为主线成立、证据可追溯、模�
 
 主结论与支撑细节分层；示意图不得当作实验数据展示；他人结果与本文结果明确区分；数值与单位搬运不改写。
 
+**论文登记表（防止引用错位与编造数值）**：用 `paper_registry(figures, tables, facts)` 记录论文实际存在的图/表编号与数值事实。`verify` 据此拒绝：引用论文中不存在的图/表（含要点文本里出现的 `Fig.x`/`Table x`）、论文事实列表里没有的数字（防止按印象取整或编造）、方法/背景页把示意图当实验数据呈现（`presents_as="data"`）。
+
+**段落→可讲述要点**：`paragraph_to_bullets(paragraph, max_bullets=4, max_chars=80, source)` 把密集段落转成短要点，保留原文数字与图表引用，长句在子句边界截断并报告。单页要点上限 5 条。
+
+**讲解备注结构**：备注须包含过渡、强调点、被追问时的补充证据三要素；`check_notes_structure` 缺哪项报哪项（warning），与「备注重复页面文字」检查并用。
+
+**页面插图与页数上限**：section 可带 `image`+`caption`+`figure_ref`，插入时保持宽高比、图文分栏、图注在图下，body 不会漂入标题带（verify 几何检查）。`target_slides` 为硬上限，超出直接报错要求合并页面。
+
 ## 3. 模板忠实生成
 
 调用 `scripts/paper_deck.py` 的 `build_deck(outline, out, template=...)`：
