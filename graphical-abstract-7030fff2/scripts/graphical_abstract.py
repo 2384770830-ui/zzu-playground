@@ -33,8 +33,31 @@ NODE_STYLE = {"molecule": ("#e8f0fe", "#1f4e79"), "cell": ("#e2efda", "#375623")
               "sample": ("#fce4d6", "#833c00"), "default": ("#fafafa", "#444444")}
 EDGE_STYLE = {"causes": ("#c62828", True, "-"), "inhibits": ("#1565c0", True, "-"),
               "binds": ("#6a1b9a", False, "-"), "flows": ("#00838f", True, "-"),
+              # association is deliberately dashed + grey: it must never read as a causal arrow
+              "associates": ("#757575", False, "--"),
+              "correlates": ("#757575", False, "--"),
               "unknown": ("#757575", False, "-")}
 MIN_FONT_PT = 7
+
+
+def _luminance(hex_color):
+    h = hex_color.lstrip("#")
+    r, g, b = (int(h[i:i + 2], 16) / 255 for i in (0, 2, 4))
+    f = lambda c: c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+
+
+def check_greyscale_separation(colors, min_delta=0.18):
+    """Colours that encode different categories must stay distinguishable in greyscale.
+    Returns pairs whose luminance is too close (would collapse when printed grey)."""
+    too_close = []
+    cols = [c for c in colors if c and c.startswith("#")]
+    for i in range(len(cols)):
+        for j in range(i + 1, len(cols)):
+            d = abs(_luminance(cols[i]) - _luminance(cols[j]))
+            if d < min_delta:
+                too_close.append((cols[i], cols[j], round(d, 3)))
+    return {"ok": not too_close, "pairs_too_close": too_close}
 
 
 def build_spec(case_id, title):
@@ -113,14 +136,49 @@ def _draw_panel(ax, p, rect, spec, fs, badge):
         by -= fs * 0.0035
     # content region: chart or mini schematic
     cx, cy, cw2, ch2 = x + 0.02, y + 0.02, w - 0.04, h * 0.5
-    if p.get("chart", {}).get("data"):
-        _mini_chart(ax, p["chart"], (cx, cy, cw2, ch2), fs)
+    ch = p.get("chart", {})
+    if ch.get("data") or ch.get("series"):
+        _mini_chart(ax, ch, (cx, cy, cw2, ch2), fs)
     elif p.get("nodes"):
         _mini_schematic(ax, p, (cx, cy, cw2, ch2), fs)
 
 
 def _mini_chart(ax, chart, rect, fs):
     x, y, w, h = rect
+    series = chart.get("series")
+    if series:
+        # grouped bars: categories on x, one bar per series, legend from series names
+        cats = chart.get("categories") or [d.get("label") for d in series[0].get("points", [])]
+        ncat, nser = len(cats), len(series)
+        vmax = max(pt.get("value", 0) for s in series for pt in s.get("points", [])) or 1
+        group_w = w / ncat
+        bw = group_w / (nser + 0.6)
+        HATCHES = ["", "///", "...", "xxx", "\\\\"]
+        for si, s in enumerate(series):
+            col = s.get("color", PALETTE[si % len(PALETTE)])
+            for ci, pt in enumerate(s.get("points", [])):
+                bx = x + ci * group_w + (si + 0.3) * bw
+                bh = (pt.get("value", 0) / vmax) * (h * 0.72)
+                bar = Rectangle((bx, y + h * 0.16), bw * 0.9, bh, fc=col, ec="#333333", lw=0.5, zorder=2)
+                # greyscale fallback: texture distinguishes series when colour collapses
+                if si > 0:
+                    bar.set_hatch(HATCHES[si % len(HATCHES)])
+                ax.add_patch(bar)
+                ax.text(bx + bw * 0.45, y + h * 0.16 + bh + 0.006, f'{pt.get("value", 0):g}',
+                        ha="center", va="bottom", fontsize=fs - 2, color="#222222", zorder=3)
+            sw = Rectangle((x + si * 0.07, y + h * 0.98), 0.012, 0.012, fc=col, ec="#333333", lw=0.4, zorder=3)
+            if si > 0:
+                sw.set_hatch(HATCHES[si % len(HATCHES)])
+            ax.add_patch(sw)
+            ax.text(x + si * 0.07 + 0.016, y + h * 0.99, str(s.get("name", f"s{si}")), ha="left", va="top",
+                    fontsize=fs - 2, color="#333333", zorder=3)
+        for ci, c in enumerate(cats):
+            ax.text(x + ci * group_w + group_w / 2, y + h * 0.13, str(c), ha="center", va="top",
+                    fontsize=fs - 1, color="#333333", zorder=3)
+        unit = chart.get("unit", "")
+        if unit:
+            ax.text(x, y + h * 0.9, f'({unit})', ha="left", va="top", fontsize=fs - 1, color="#555555", zorder=3)
+        return
     data = chart["data"]
     vmax = max([d.get("value", 0) for d in data] + [1e-9])
     n = len(data)
@@ -130,10 +188,18 @@ def _mini_chart(ax, chart, rect, fs):
         bh = (d.get("value", 0) / vmax) * (h * 0.72)
         col = d.get("color", PALETTE[i % len(PALETTE)])
         ax.add_patch(Rectangle((bx, y + h * 0.16), bw, bh, fc=col, ec="#333333", lw=0.6, zorder=2))
+        # hatch the second series so length is not the only greyscale cue
+        if d.get("hatch"):
+            ax.patches[-1].set_hatch(d["hatch"])
         ax.text(bx + bw / 2, y + h * 0.16 + bh + 0.008, f'{d.get("value", 0):g}',
                 ha="center", va="bottom", fontsize=fs - 1, color="#222222", zorder=3)
         ax.text(bx + bw / 2, y + h * 0.13, str(d.get("label", "")), ha="center", va="top",
                 fontsize=fs - 1, color="#333333", zorder=3)
+    if chart.get("scale_bar"):
+        sb = chart["scale_bar"]
+        sx, sy, sw = x + w * 0.62, y + h * 0.08, w * 0.25
+        ax.plot([sx, sx + sw], [sy, sy], color="#222222", lw=1.6, zorder=3)
+        ax.text(sx + sw / 2, sy - 0.012, str(sb), ha="center", va="top", fontsize=fs - 2, color="#222222", zorder=3)
     unit = chart.get("unit", "")
     if unit:
         ax.text(x, y + h * 0.95, f'({unit})', ha="left", va="top", fontsize=fs - 1,
@@ -306,6 +372,42 @@ def verify(spec, out_prefix):
     for item in spec.get("legend", []):
         if item.get("kind") not in used and item.get("kind") not in NODE_STYLE and item.get("kind") not in EDGE_STYLE:
             problems.append(f'legend kind not used: {item.get("kind")}')
+    # causal discipline: association/correlation edges are undirected by definition;
+    # a conclusion worded as causation needs a causal edge somewhere in the figure.
+    for p in panels:
+        for e in p.get("edges", []):
+            if e.get("kind") in ("associates", "correlates") and e.get("directed"):
+                problems.append(f'edge {e.get("from")}->{e.get("to")} is correlational but marked directed')
+    concl = next((p for p in panels if p.get("role") == "conclusion"), None)
+    if concl:
+        text = " ".join(k.get("text", "") for k in concl.get("key_points", [])).lower()
+        causal_words = ("causes", "leads to", "drives", "because", "导致", "引起", "驱动")
+        has_causal_edge = any(e.get("kind") in ("causes", "inhibits", "flows")
+                              for p in panels for e in p.get("edges", []))
+        if any(w in text for w in causal_words) and not has_causal_edge:
+            problems.append('conclusion claims causation but no causal edge is drawn (only association?)')
+    for p in panels:
+        ch = p.get("chart", {})
+        if ch and not ch.get("data") and not ch.get("series"):
+            problems.append(f'chart in {p.get("id")} has neither data nor series (renders empty)')
+    # greyscale readability of the colours actually used in charts
+    used_colors = []
+    for p in panels:
+        ch = p.get("chart", {})
+        for s in ch.get("series", []):
+            if s.get("color"):
+                used_colors.append(s["color"])
+        for d in ch.get("data", []):
+            if d.get("color"):
+                used_colors.append(d["color"])
+    grey = check_greyscale_separation(used_colors) if len(used_colors) >= 2 else {"ok": True, "pairs_too_close": []}
+    if not grey["ok"]:
+        problems.append(f'chart colours collapse in greyscale: {grey["pairs_too_close"]}')
+    for p in panels:
+        for s in p.get("chart", {}).get("series", []):
+            for pt in s.get("points", []):
+                if not pt.get("source"):
+                    problems.append(f'series point lacks source in {p.get("id")}')
     files = [out_prefix + x for x in (".svg", ".png", ".pdf", ".spec.json", ".caption.md")]
     for f in files:
         if not os.path.isfile(f) or os.path.getsize(f) == 0:
@@ -321,8 +423,12 @@ def verify(spec, out_prefix):
                 problems.append("SVG has no editable text")
         except ET.ParseError as exc:
             problems.append(f'invalid SVG: {exc}')
+    import hashlib
+    spec_hash = hashlib.sha256(json.dumps(spec, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
     report = {"ok": not problems, "problems": problems, "n_panels": len(panels),
+              "spec_hash": spec_hash, "deterministic_layout": _layout_panels(spec) == _layout_panels(spec),
               "roles": roles, "font_used": spec.get("font_used"),
+              "greyscale_check": grey,
               "svg_text_is_editable": editable, "files": files}
     with open(out_prefix + "_check.json", "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)

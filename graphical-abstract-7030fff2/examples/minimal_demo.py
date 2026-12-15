@@ -31,6 +31,13 @@ spec["panels"] = [
 spec["legend"] = [{"kind": "sample", "label": "Sample"},
                   {"kind": "device", "label": "Device"},
                   {"kind": "flows", "label": "Flow"}]
+# grouped series with greyscale-safe hatching; association stays undirected
+spec["panels"][2]["chart"] = {"unit": "%", "categories": ["ctrl", "treat"],
+    "series": [{"name": "WT", "color": "#0072B2",
+                "points": [{"label": "ctrl", "value": 20, "source": "synthetic"}, {"label": "treat", "value": 65, "source": "synthetic"}]},
+               {"name": "KO", "color": "#E69F00",
+                "points": [{"label": "ctrl", "value": 22, "source": "synthetic"}, {"label": "treat", "value": 30, "source": "synthetic"}]}],
+    "scale_bar": "10 µm"}
 ga.draw(spec, "/tmp/minimal_ga_demo")
 report = ga.verify(spec, "/tmp/minimal_ga_demo")
 print({"verify_ok": report["ok"], "roles": report["roles"],
