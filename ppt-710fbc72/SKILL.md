@@ -1,68 +1,94 @@
 ---
-name: academic-slide-template-and-format-adaptation
-description: 完成学术 PPT 的模板套用与格式适配：真实继承母版/版式/占位符，统一字体、配色、页脚，适配图表图片不变形，批量一致地套用到整册，并检查导出渲染。当任务要求「套模板 / 统一格式 / 模板适配」时使用。
+name: template-faithful-academic-slides
+description: 把论文或研究材料套入指定 PowerPoint 模板，生成真正继承母版与版式的可编辑学术演示文件，并完成图表等比适配、整册一致性校验和 PDF/PNG 导出核对。适用于模板套用、版式约束、字体颜色、图表适配、批量一致性和导出渲染任务。
 ---
 
-# 学术 PPT 模板与格式适配 Skill
+# 模板忠实的学术 PPT 适配
 
-本 Skill 覆盖模板套用、版式约束、字体颜色、图表适配与批量一致性。核心原则：**指定模板被真实套用（母版、版式、占位符继承关系可查）；页内内容与源论文/图表对得上；整册版式一致；导出渲染可逐页核对**。判断是否做对，不看生成了多少页，而看「母版是否真正继承、内容是否对得上、能否复跑核对」。
+目标是让每一页都真实继承指定模板的母版与版式，同时保证内容可追溯到源材料。判断是否做对，不看生成了多少页，而看三件事：模板继承关系可查、页内内容与源材料一致、整册可复跑并逐页核对。
 
-## 何时使用
-- 输入有内容材料 + 指定模板（.pptx），要求套模板、统一格式、批量适配。
-- 任务关键词：模板套用、格式适配、母版、版式、占位符、字体、配色、页脚、批量一致。
-- 注意区分：本 Skill 负责模板/格式，不负责论文精读结论、科研绘图素材生产。
+## 1. 输入与运行契约
 
-## 输入契约（执行时必读）
-1. 读 `/input/case.json`（case_id、任务、材料路径、**模板路径/起始 deck 路径**、output_contract）与 `/input/task.md`。
-2. **真实读取模板**：用 python-pptx 读取 slide master 与 slide layouts、占位符类型、主题字体/配色；不要只改封面与前三页。
-3. 产物写 `/app/output/`，过程写 `/app/work/`。
+1. 读取 `/input/case.json` 与 `/input/task.md`，记录 `case_id`、模板路径、起始 deck（如有）、听众、时长、页数、语言、必交产物和 `output_contract`。
+2. 列出 `/input` 实际文件。用 python-pptx 打开模板和起始 deck，读取真实的母版、版式、占位符、主题字体与配色；不得根据文件名假设模板结构。
+3. 论文用 PDF 文本与渲染工具交叉核对；图表记录图号、表号、单位和正文引用位置。
+4. 过程文件写入 `/app/work`，最终产物写入 `/app/output`。`result.json` 必须包含 `case_id` 与 `output_contract` 的全部原字段，并补充 `status`、`sources`、`uncertainty`、`change_records`、`files`、`template_inheritance`、`export_checks`。
+5. 本 Skill 安装根目录通常为 `/skills/weekly-skill`，脚本在 `scripts/`。若路径不同，以实际 `SKILL.md` 所在目录为根。
 
-## 工作流（严格按序）
+## 2. 模板盘点（决定后续所有页）
 
-### 第 1 步：模板资产盘点
-读取模板并记录：
-- 母版（master）与版式（layouts）列表、每个版式的占位符（title/body/picture/footer）。
-- 主题字体（标题/正文中英文字体）、配色、页脚、编号位置。
+先运行 `scripts/ppt_adapt.py` 的 `inspect_template`，保存 `/app/work/template_report.json`：
 
-### 第 2 步：内容与版式映射
-- 每类内容选对应版式：封面→title layout，正文→title+content，图表→带 picture 占位符的版式。
-- **通过占位符写内容**，不新建文本框硬套；保持母版继承（页面版式指向对应 layout）。
-- 字体/配色/页脚跟随主题，不逐页硬编码覆盖。
+- 每个 slide layout 的名称、索引、占位符类型与位置；
+- 主题字体（标题/正文、中英文）和主题色；
+- 页脚、页码、日期占位符是否存在；
+- 起始 deck 若存在，逐页记录其使用的 layout、已有内容和需要保留的元素。
 
-### 第 3 步：批量一致生成/适配
-用 `scripts/sci_ppt.py`（python-pptx，传模板路径以复用其版式）：
+把内容类型映射到版式：封面→标题版式，章节过渡→章节版式，正文→标题+内容版式，图表→带图片占位符的版式。模板缺少所需版式时，选择语义最接近的版式并在 `uncertainty` 与 `change_records` 中说明，不得改用空白版式冒充套用。
+
+## 3. 内容与证据映射
+
+在写页面前建立页级证据表 `/app/work/evidence_map.json`：
+
+- 每页一条：页码、版式名、页级主张、要点、引用的图/表/章节、来源定位；
+- 数字、单位、结论必须来自源材料，不改写、不取整、不臆造；示意图不得当作实验数据；
+- 图表引用使用源材料的真实编号，正文与图注一致；
+- 备注写讲解要点与可能的追问，不重复页面文字。
+
+页数与时长匹配（通常约 1 页/分钟），超出时优先保留核心证据页，不靠压缩字号塞内容。
+
+## 4. 生成：通过版式与占位符写入
+
+调用 `scripts/ppt_adapt.py`：
 
 ```python
-import sys; sys.path.insert(0, "/skills/weekly-skill/scripts")
-import sci_ppt
-out = sci_ppt.build_outline(case_id, "title", "audience", 15, 12, "material.pdf")
-out["sections"] = [{"title":"...","bullets":[{"text":"...","source":"p.1"}],"notes":"..."}, ...]
-sci_ppt.build_deck(out, "/app/output/deck.pptx", template="/input/template.pptx")
-sci_ppt.render_deck("/app/output/deck.pptx", "/app/output/deck")
-sci_ppt.verify(out, "/app/output/deck")
+import sys
+sys.path.insert(0, "/skills/weekly-skill/scripts")
+import ppt_adapt
+
+report = ppt_adapt.inspect_template("/input/template.pptx", "/app/work/template_report.json")
+outline = ppt_adapt.build_outline(case_id, title, audience, duration_min, target_slides, source)
+outline["sections"] = [...]          # 来自证据表
+deck_path = ppt_adapt.build_deck(outline, "/app/output/deck.pptx", template="/input/template.pptx")
+checks = ppt_adapt.verify(outline, deck_path, template="/input/template.pptx")
+render = ppt_adapt.render_deck(deck_path, "/app/output/deck")
 ```
 
-- 若内容来自已有 deck，加载后逐页按模板重映射，**整册一致**，不只修前几页。
-- 图表图片：保持宽高比缩放，不拉伸变形；图号与正文引用一致。
+规则：
 
-### 第 4 步：导出渲染检查（重点）
-- LibreOffice 导出 PDF + 首页 PNG。
-- 核对：母版/版式继承是否可查；字体未替换（无中文方框）；文字无溢出（不靠压字号硬塞）；图片未丢失/裁切；页脚/编号/配色统一。
-- 记录可复跑步骤，便于他人逐页核对。
+- 每页通过 `slides.add_slide(layout)` 挂到模板的真实版式，再向占位符写入文本；不得新建空白版式后手工模仿样式。
+- 字体、字号层级、颜色跟随主题；需要强调时使用主题强调色，不逐页硬编码覆盖母版。
+- 文本框溢出时优先删减要点或调整版式，不把字号压到不可读；确需调整时在 `change_records` 记录原值、新值与原因。
+- 图表按容器等比缩放，保持宽高比，不拉伸变形；矢量图与位图混排时统一视觉尺寸与编号样式。
+- 只修改目标页时，加载起始 deck 并保留其他页的 layout、元素与备注。
 
-### 第 5 步：写 result.json
-读 `output_contract`，**原样复制其字段并用实际结果填充**，补充 case_id、status、sources、uncertainty、change_records、files。**不伪造内容**。
+## 5. 校验：继承、溢出与一致性
 
-## 异常处理
-- 模板无对应版式：用最接近的版式，change_records 说明。
-- 字体缺失：用主题字体或系统可用中文字体，change_records 记录替换。
-- 内容超出占位符：删减要点而非压字号；仍超则记录 overflow 并在 uncertainty 说明。
-- 导出失败：交付可编辑 PPTX，status=partial。
+`ppt_adapt.verify` 检查：
 
-## 交付自检清单
-- [ ] 母版/版式/占位符真实继承（可查）
-- [ ] 整册字体/配色/页脚一致，不只修封面与前几页
-- [ ] 图表不变形、图号与正文一致
-- [ ] 导出 PDF/PNG 无字体替换/溢出/图片丢失
-- [ ] 复跑步骤完整，可逐页核对
-- [ ] result.json 含 case_id 与 output_contract 全部字段
+- 每页的 `slide_layout` 是否属于模板，记录 layout 名称与索引；
+- 标题与正文是否写入占位符，而非游离文本框；
+- 文本长度是否超出占位符容量（按字符数与版心估算），字号是否低于可读下限；
+- 图片宽高比与源文件是否一致；
+- 页脚、页码、标题位置和字号层级是否整册一致；
+- 每页要点是否都有来源定位。
+
+检查结果写入 `/app/output/deck_check.json`。技术检查不证明科学内容正确，科学判断仍需对照源材料。
+
+## 6. 导出与记录
+
+用 LibreOffice（平台 `office-renderer`）导出 PDF 与首页 PNG，核对字体未被替换、无文字溢出、图片未丢失、版式与 pptx 一致。导出失败时仍交付 pptx，并把状态标为 `partial`，写明失败的导出件。
+
+`change_records` 至少包含：页码、修改类型、原值、新值、依据。`template_inheritance` 记录每页使用的版式。`sources` 记录每页对应的论文章节、图号或表号。
+
+## 7. 异常处理
+
+- 模板缺版式/占位符：用最接近版式，保留可编辑文本，记录替代方案。
+- 字体缺失：使用主题字体或系统可用中文字体，检查中文是否成方框，并记录替换。
+- 图表源文件失效：保留占位与图号引用，标注“图源不可用”，不生成假图。
+- 页数超限：按叙事重要性删减，不删证据链。
+- 预算紧张：先交付可编辑 pptx 与证据映射，再补导出件与检查。
+
+## 8. 交付前检查
+
+逐项确认：模板版式真实继承；占位符内容与源材料一致；图号与正文引用对应；无文字溢出与字体替换；整册页脚页码一致；PDF/PNG 真实生成；输出字段完整；不确定性与修改记录齐全。`examples/minimal_demo.py` 为合成接口示例，不是正式案例答案。

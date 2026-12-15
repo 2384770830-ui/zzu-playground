@@ -1,30 +1,37 @@
-# 学术 PPT 模板与格式适配 Skill — 使用与方法说明
+# 模板忠实的学术 PPT 适配：使用说明
 
-## 用途
-完成学术 PPT 的模板套用与格式适配：真实继承母版/版式/占位符，统一字体配色页脚，批量一致，检查导出渲染。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_ppt.py 中`。平台加载 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取带来源定位的清单/主线；
-3. 布局/编排并生成可编辑图稿或演示页；
-4. 校验图例/标注/页级映射一致性；
-5. 导出 SVG/PPTX + PDF + PNG 并检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+- `SKILL.md`：运行契约、模板盘点、证据映射、生成、校验、导出与异常处理流程。
+- `scripts/ppt_adapt.py`：模板检查、基于版式的 deck 构建、继承/溢出/一致性校验、PDF/PNG 渲染。
+- `examples/minimal_demo.py`：明确标记为合成示例的最小接口演示。
+- `GITHUB_URL.txt`：公开作品位置。
+
+本提交只含文本资源，不含任何固定测试案例的答案或预制运行结果；平台在三个原始案例上实际加载并运行 Skill。
 
 ## 关键方法
-- **来源可追溯**：每个实体/关系/图元/要点都标注来源位置，杜绝凭空生成。
-- **母版/版式/占位符真实继承、字体配色页脚统一、图表不变形、整册一致、导出可复跑核对。**
-- **可编辑性**：SVG 文字为 `<text>`、图层 `<g>`、箭头 `<marker>`；PPTX 用真实文本框架与版式占位符。
-- **可核验**：`verify()` 输出检查报告；result.json 报告诚实 status、sources、uncertainty、change_records。
 
-## 最小调用示例（示意，非正式案例答案）
-`build_deck(..., template=模板路径) + render_deck，导出 deck.pptx/.pdf/.png`。示意输出仅说明接口与流程，不冒充正式案例结果。
+1. **真实模板继承**：每页通过 `slides.add_slide(layout)` 挂到模板的真实版式，再向占位符写入标题与正文；不新建空白版式模仿样式。封面与正文页分别选择语义匹配的版式（封面优先 title slide，正文优先 title and content），避免整册误用封面版式。
+2. **模板盘点**：`inspect_template` 记录母版、每个版式的占位符类型与位置、幻灯片尺寸，保存为 `template_report.json`，供后续映射与复核。
+3. **页级证据映射**：每页记录主张、要点、引用的图/表/章节与来源定位；数字与结论来自源材料，不改写、不臆造。
+4. **溢出与一致性校验**：`verify` 检查版式是否属于模板、标题/正文是否写入占位符、按字号与版心估算文本溢出、整册正文版式是否一致，输出 `deck.check.json` 与 `deck.pptx.inheritance.json`。
+5. **真实导出**：`render_deck` 用 LibreOffice 导出 PDF 与首页 PNG，并记录渲染器与失败原因；导出失败时如实报告，不伪造成功。
 
-## 适用场景与限制
-- 适用：本课题对应场景（见 SKILL.md「何时使用」）。
-- 不适用：见 SKILL.md 的「注意区分」条目（相邻课题负责的内容不在本 Skill 范围）。
+## 最小调用
 
-## 依赖与版本
-- Python 3、python-pptx（若缺失执行 `pip install python-pptx`）、LibreOffice（平台 `office-renderer` 提供渲染）。
-- `scripts/sci_ppt.py` 依赖 python-pptx；渲染依赖 LibreOffice。
+在平台默认安装路径下：
+
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
+```
+
+示例会在 `/tmp` 生成合成模板、适配后的 deck、继承与检查报告，以及 PDF/PNG 预览。所有内容均标记为 synthetic，不代表任何正式案例答案。
+
+## 依赖
+
+- Python 3 与 python-pptx（若缺失执行 `pip install python-pptx`）。
+- 渲染依赖 LibreOffice（平台 `office-renderer` 提供）；缺失时仍交付 pptx 并如实记录未渲染。
+
+## 适用边界
+
+适用于把论文或研究材料套入指定 PowerPoint 模板的任务，覆盖模板套用、版式约束、字体颜色、图表适配、批量一致性与导出渲染。论文精读结论、科研绘图素材生产与学术写作润色不在本 Skill 范围内。
