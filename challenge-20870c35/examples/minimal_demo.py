@@ -16,7 +16,7 @@ budget = tp.plan_slide_count(10, "defense")
 print({"budget": budget["content_slides"], "talk_seconds": budget["talk_seconds"]})
 
 plan = tp.build_plan("synthetic_demo", "Synthetic defense talk (interface example)",
-                     "convince novelty", "defense", 10, "synthetic example")
+                     "convince novelty", "defense", 8, "synthetic example")
 
 # paragraph -> one speakable claim, numbers and refs preserved from the source
 para = ("Prior benchmarks have not isolated this factor. We show that our method improves "
@@ -40,6 +40,10 @@ tp.add_section(plan, "conclusion", "Conclusion", "Y is a novel step with stated 
                [{"text": "Novelty and limit", "source": "synthetic §5"}], "synthetic §5", "moderate")
 
 # Q&A bound to cited slides; cover is slide 1 so results = slide 4
+# audience knowledge declaration and content-selection record drive checks
+tp.declare_knowledge(plan, already_knows=["the baseline model"],
+                     does_not_know=["isolated factor X"])
+tp.record_cut(plan, "ablation on module Z", "not needed for the novelty claim")
 tp.add_question(plan, "data", "Is the gain significant?", ["See Table 2, three seeds"], 4)
 tp.add_question(plan, "limitations", "Does it hold on other data?", ["Tested one dataset only"], 5)
 
@@ -49,6 +53,7 @@ print({"plan_ok": report["ok"], "planned_s": report["planned_seconds"],
 
 deck = tp.build_deck(plan, "/tmp/minimal_talk_plan.pptx")
 deck_report = tp.verify_deck(deck, plan)
+assert deck_report["slot_fill"] is not None and deck_report["cuts"], deck_report
 print({"deck_ok": deck_report["ok"], "slides": deck_report["n_slides"]})
 
 # guard rails demonstrated on a deliberately wrong plan

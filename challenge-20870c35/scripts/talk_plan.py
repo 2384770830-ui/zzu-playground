@@ -154,7 +154,11 @@ def build_plan(case_id, title, goal, audience, duration_min, source="paper"):
             "duration_min": duration_min, "source": source,
             "objective": {"objective": goal, "required_roles": sorted(GOAL_RULES[goal][0]),
                           "strength_cap": GOAL_RULES[goal][1]},
-            "audience_profile": prof, "sections": [], "qa": [], "backup": []}
+            "audience_profile": prof, "sections": [], "qa": [], "backup": [],
+            # what the audience already knows / does not know, stated explicitly so
+            # background depth is a decision rather than a default
+            "audience_knowledge": {"already_knows": [], "does_not_know": []},
+            "cuts": []}
 
 
 def plan_slide_count(duration_min, audience, qa_min=3, buffer_ratio=0.1):
@@ -167,6 +171,26 @@ def plan_slide_count(duration_min, audience, qa_min=3, buffer_ratio=0.1):
     n_content = max(2, int(talk_sec // avg))
     return {"talk_seconds": talk_sec, "avg_seconds_per_slide": avg,
             "content_slides": n_content, "total_with_cover": n_content + 1}
+
+
+def declare_knowledge(plan, already_knows=None, does_not_know=None):
+    """State audience prior knowledge. Background sections must cover items in
+    does_not_know; items in already_knows must not be re-explained (verify checks)."""
+    plan["audience_knowledge"]["already_knows"] = list(already_knows or [])
+    plan["audience_knowledge"]["does_not_know"] = list(does_not_know or [])
+    return plan["audience_knowledge"]
+
+
+def record_cut(plan, item, reason):
+    """Record content deliberately left out and why, so the plan shows selection
+    rather than everything the source contained."""
+    plan["cuts"].append({"item": item, "reason": reason})
+    return plan["cuts"]
+
+
+def _knowledge_overlap(text, terms):
+    t = (text or "").lower()
+    return [k for k in terms if k.lower() in t]
 
 
 def add_section(plan, role, title, claim, bullets, anchor, evidence="moderate",
@@ -243,6 +267,7 @@ def add_question(plan, kind, question, answer_points, cite_slide, backup=False):
 # ------------------------------ validation -----------------------------------
 def check_plan(plan):
     problems = []
+    report_warnings = []
     roles = [s["role"] for s in plan["sections"]]
     for r in plan["objective"]["required_roles"]:
         if r not in roles:
@@ -255,6 +280,25 @@ def check_plan(plan):
     slot_sec = plan["duration_min"] * 60 * 0.9  # leave ~10% buffer
     if total_sec > slot_sec:
         problems.append(f"planned {total_sec}s exceeds slot {slot_sec:.0f}s")
+    if total_sec < slot_sec * 0.6:
+        problems.append(f"planned {total_sec}s fills only {total_sec / slot_sec:.0%} of the slot; "
+                        "content is too thin for the allotted time")
+    # audience knowledge: items the audience already knows must not be re-taught in
+    # background; items they do not know must be covered somewhere
+    know = plan.get("audience_knowledge") or {}
+    _txt = lambda bs: " ".join((b.get("text", "") if isinstance(b, dict) else str(b)) for b in bs)
+    bg_text = " ".join(_txt(sec_["bullets"]) for sec_ in plan["sections"] if sec_["role"] in ("background", "gap"))
+    # claims and titles are page content too, not only bullets
+    all_text = " ".join(_txt(sec_["bullets"]) + " " + sec_.get("claim", "") + " " + sec_.get("title", "")
+                        for sec_ in plan["sections"])
+    retaught = _knowledge_overlap(bg_text, know.get("already_knows", []))
+    if retaught:
+        problems.append(f"background re-explains what the audience already knows: {retaught}")
+    uncovered = [k for k in know.get("does_not_know", []) if k.lower() not in all_text.lower()]
+    if uncovered:
+        problems.append(f"audience lacks but plan never covers: {uncovered}")
+    if not plan.get("cuts"):
+        report_warnings.append("no content cuts recorded: selection is not documented")
     prof = plan["audience_profile"]
     bg_roles = [s for s in plan["sections"] if s["role"] in ("background", "gap")]
     bg_sec = sum(s["seconds"] for s in bg_roles)
@@ -277,7 +321,9 @@ def check_plan(plan):
         if not s["claim"]:
             problems.append(f"section '{s['title']}' lacks a single claim")
     problems += list(plan.get("warnings", []))
-    return {"ok": not problems, "problems": problems, "time_budget": budget,
+    return {"ok": not problems, "problems": problems, "warnings": report_warnings,
+            "time_budget": budget, "slot_fill": round(total_sec / slot_sec, 2),
+            "audience_knowledge": know, "cuts": plan.get("cuts", []),
             "planned_seconds": total_sec, "slot_seconds": round(slot_sec),
             "background_share": round(bg_sec / content_sec, 3)}
 
@@ -314,6 +360,23 @@ def build_deck(plan, out_path, template=None, body_pt=18, title_pt=None):
         _write_placeholder(slide, "body", [q["question"]] + list(q["answer_points"]), body_pt)
         lineage.append({"slide": len(prs.slides), "role": "backup", "layout": slide.slide_layout.name,
                         "question": q["question"], "seconds": 0})
+    # appendix: time budget bar (seconds per page against the slot) and the
+    # selection record, so reviewer and speaker see the plan behind the deck
+    if plan.get("show_appendix", True):
+        slide = prs.slides.add_slide(_pick_layout(prs, "body"))
+        _write_placeholder(slide, "title", "Appendix: time budget and selection", title_pt or 24)
+        slot = plan["duration_min"] * 60 * 0.9
+        rows = [f'Cover: {ROLE_SECONDS["cover"]}s']
+        for sec_ in plan["sections"]:
+            rows.append(f'{sec_["title"]}: {sec_["seconds"]}s ({sec_["seconds"] / slot:.0%} of slot)')
+        rows.append(f'Total {sum(s_["seconds"] for s_ in plan["sections"]) + ROLE_SECONDS["cover"]}s / slot {slot:.0f}s')
+        cuts = plan.get("cuts", [])
+        rows.append("Left out: " + ("; ".join(f'{c["item"]} ({c["reason"]})' for c in cuts) if cuts else "nothing recorded"))
+        _write_placeholder(slide, "body", rows, 12)
+        slide.notes_slide.notes_text_frame.text = (
+            "Timing appendix: each page's planned seconds against the slot; "
+            "content deliberately left out is listed with its reason.")
+        lineage.append({"slide": len(prs.slides), "role": "appendix", "layout": slide.slide_layout.name, "seconds": 0})
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     prs.save(str(out_path))
     with open(str(out_path) + ".plan.json", "w", encoding="utf-8") as f:
@@ -324,6 +387,7 @@ def build_deck(plan, out_path, template=None, body_pt=18, title_pt=None):
 def verify_deck(deck_path, plan, template=None, body_pt=18):
     prs = Presentation(deck_path)
     problems = []
+    report_warnings = []
     tpl_layouts = {l.name for l in Presentation(template).slide_layouts} if template else None
     for i, slide in enumerate(prs.slides):
         if tpl_layouts is not None and slide.slide_layout.name not in tpl_layouts:
@@ -334,7 +398,16 @@ def verify_deck(deck_path, plan, template=None, body_pt=18):
         slide = prs.slides[i + 1]
         if not slide.has_notes_slide or not slide.notes_slide.notes_text_frame.text.strip():
             problems.append(f"slide {i + 2} lacks speaker notes")
-    report = {"ok": not problems, "problems": problems, "n_slides": len(prs.slides)}
+    # merge plan-level checks (time budget, audience knowledge, Q&A, cuts) so the
+    # deck verdict covers the plan, not only fonts and notes
+    plan_report = check_plan(plan)
+    problems += plan_report["problems"]
+    report_warnings += plan_report.get("warnings", [])
+    report = {"ok": not problems, "problems": problems, "warnings": report_warnings,
+              "n_slides": len(prs.slides),
+              "slot_fill": plan_report.get("slot_fill"),
+              "audience_knowledge": plan_report.get("audience_knowledge"),
+              "cuts": plan_report.get("cuts")}
     with open(str(deck_path) + ".check.json", "w", encoding="utf-8") as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
     return report

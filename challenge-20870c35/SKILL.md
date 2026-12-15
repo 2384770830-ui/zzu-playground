@@ -30,6 +30,13 @@ description: 按报告目标、听众与时长组织学术汇报：把汇报目�
 
 `plan_slide_count(duration_min, audience)` 扣除问答与约 10% 缓冲，按听众背景比例加权的每页秒数推导内容页数；每页按叙事角色分配秒数（背景 60s、方法 90s、结果 90s、结论 60s、节页 15s、封面 20s）。`check_plan` 校验：页数不超预算、总秒数不超时段。页数与讲述时长由此挂钩，不能脱节。
 
+## 4b. 双向时间预算、听众知识声明与取舍记录（本版新增）
+
+- **双向时间预算**：计划总秒数不得超过时隙的 90%，也不得低于 60%——过少说明内容撑不起报告时长；报告 `slot_fill`。
+- **听众知识声明**：`declare_knowledge(plan, already_knows, does_not_know)` 显式声明听众已知/未知；背景页若重讲已知项、或全篇未覆盖未知项，均报错。背景深度成为决策而非默认。
+- **取舍记录**：`record_cut(plan, item, reason)` 记录刻意不讲的内容及理由；无记录给出 warning。附录页展示每页秒数与占时隙比例、总时长、以及「Left out」清单。
+- **计划检查并入 deck 校验**：`verify_deck` 现在合并 `check_plan` 的全部规则（目标角色、Q&A 类别、引用页码、时间预算、听众知识、取舍），并返回 `slot_fill`/`audience_knowledge`/`cuts`。
+
 ## 5. 叙事顺序与逐页重点
 
 - 骨架 `background → gap → method → results → discussion → limitations → conclusion`，按目标取舍角色，不按论文目录逐节搬运。
