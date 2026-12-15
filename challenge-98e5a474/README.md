@@ -1,48 +1,38 @@
-# 科研示意图生成与编辑 Skill — 使用与方法说明
+# 来源约束的科研示意图 Skill：使用说明
 
-## 用途
-从真实科研材料（论文、数据表、图）中抽取科学实体与关系，生成可编辑、可核验的科研示意图（关系图 / 机制图 / 流程图 / 结构图），同时交付可编辑 SVG 源文件与 PDF/PNG 导出件。
+## 交付内容
 
-## 调用方式
-Skill 本体为 `SKILL.md`（YAML frontmatter 声明 name/description），配套脚本在 `scripts/sci_fig.py`。平台加载该 Skill 后，Agent 在给定案例上按 SKILL.md 的工作流执行：
+- `SKILL.md`：运行契约、科学抽取、生成、源文件编辑、导出与异常处理流程。
+- `scripts/sci_fig.py`：规格驱动绘图、可编辑性检查及 SVG 局部编辑工具。
+- `examples/minimal_demo.py`：明确标记为合成数据的最小接口示例。
+- `GITHUB_URL.txt`：公开作品位置。
 
-1. 读 `/input/case.json` 与 `/input/task.md`；
-2. 读真实来源材料并抽取「实体—关系清单」（每项带来源位置）；
-3. 布局并生成可编辑图稿；
-4. 图例与数据映射一致性核对；
-5. 导出 SVG + PNG + PDF 并做合规检查；
-6. 写 `/app/output/result.json`（含 case_id 与 output_contract 全部字段）。
+本提交不包含任何固定测试案例的答案或预制运行结果。平台在三个原始案例上实际加载并运行 Skill。
 
-## 关键方法
-- **实体—关系抽取**：先建清单再画图，杜绝凭空生成实体名/数值/单位。
-- **层级表达**：包含关系用嵌套框，并列关系同层等距，激活/抑制方向严格来自材料。
-- **可编辑性**：SVG 文字为 `<text>`（可选、可检索），图层用 `<g>` 分组；箭头用 `<marker>`。
-- **数据映射**：图例与颜色/标记/分类一一对应，数值与单位来自数据表，数据更新可重绘。
-- **导出合规**：PNG ≥300 dpi、PDF 矢量、字体嵌入、线宽一致。
-- **可核验**：每个元素标注来源；`verify()` 输出检查报告。
+## 方法
 
-## 最小调用示例（示意，非正式案例答案）
-```python
-import sys; sys.path.insert(0, "/skills/weekly-skill/scripts")
-import sci_fig
-spec = sci_fig.build_spec("demo_case", "示例：受体激活激酶")
-spec["nodes"] = [
-    {"id": "a", "label": "受体 A", "type": "protein", "kind": "default", "source": "示例材料 p.1"},
-    {"id": "b", "label": "激酶 B", "type": "protein", "kind": "default", "source": "示例材料 p.1"},
-]
-spec["edges"] = [
-    {"from": "a", "to": "b", "kind": "activates", "label": "+", "source": "示例材料 p.1"},
-]
-spec["legend"] = [{"label": "protein", "kind": "default"}]
-sci_fig.draw_schematic(spec, "/app/output/demo_figure")   # -> .svg/.png/.pdf
-sci_fig.verify(spec, "/app/output/demo_figure")           # -> _check.json
+1. **事实层**：从真实论文、表格、图像或既有源文件建立实体—关系—约束清单，每项保留来源定位。
+2. **表达层**：按上下游关系自动分层；包含关系用分组边界；激活与抑制使用不同端头；图例与实际使用类别一致。
+3. **可编辑层**：同一份规格生成 SVG、PNG、PDF 和 `.spec.json`。SVG 使用真实 `<text>`，而非文字路径；规格留档支持修改后重绘。
+4. **源文件编辑层**：对已有 SVG 按元素 ID 局部修改，保留其他元素、图层与样式，并输出旧值、新值和源文件哈希记录。
+5. **核验层**：检查缺失来源、未知节点引用、图例错配、节点重叠、导出缺失和 SVG 文字可编辑性。检查结果不冒充科学金标准验证。
+
+## 最小调用
+
+在平台默认安装路径下：
+
+```bash
+python3 /skills/weekly-skill/examples/minimal_demo.py
 ```
-示意输出仅用于说明接口与流程，不冒充正式案例结果。
 
-## 适用场景与限制
-- 适用：科研关系/机制/流程/结构示意图的生成与编辑。
-- 不适用：统计图表的统计方法选择、海报封面版式设计、艺术插画美化、论文正文写作。
+该示例在 `/tmp` 生成 `minimal_demo.svg`、`.png`、`.pdf`、`.spec.json`、检查报告，以及一个保留原结构的文本编辑版本。示例标签均明确标为 synthetic，不代表任何正式案例。
 
-## 依赖与版本
-- Python 3、matplotlib（平台 `scientific-python` 工具提供）。
-- 脚本 `scripts/sci_fig.py` 仅依赖 matplotlib，无其他第三方依赖。
+## 依赖
+
+- Python 3 与 matplotlib；平台 `scientific-python` 环境提供主要依赖。
+- 既有 SVG 的编辑只使用 Python 标准库。
+- 编辑后 SVG 的 PNG/PDF 重渲染优先使用 CairoSVG；若不可用，Skill 要如实记录 `not_rendered`，不得把失败写成成功。
+
+## 适用边界
+
+适用于科研流程、结构关系、机制与概念示意图的生成和编辑。统计方法选择、海报封面设计、艺术插画与论文正文写作不在本 Skill 范围内。
