@@ -34,6 +34,10 @@ spec["legend"] = [
     {"kind": "recycle", "label": "Recycle"},
     {"kind": "waste", "label": "Waste outlet"},
 ]
+# a declared junction must match topology; zoom inset lists interfaces
+spec["nodes"][3]["junction"] = "merge"        # separator receives recycle + reactor outflow
+spec["nodes"][2]["zoom"] = True
+spec["nodes"][2]["ports"] = ["inlet (top)", "outlet (bottom)"]
 af.draw(spec, "/tmp/minimal_apparatus_demo")
 report = af.verify(spec, "/tmp/minimal_apparatus_demo")
 print({"verify_ok": report["ok"], "editable": report["svg_text_is_editable"],

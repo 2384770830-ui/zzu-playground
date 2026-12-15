@@ -16,6 +16,8 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
+import subprocess
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -223,6 +225,38 @@ def _draw_edge(ax, spec, e, rects, fs):
                 bbox=dict(fc="white", ec="none", pad=0.8, alpha=0.9), zorder=5)
 
 
+def _draw_zoom_inset(ax, spec, rects):
+    """Draw a magnified inset for nodes the spec marks with zoom=True.
+
+    Shows the node's label plus its declared interfaces (ports) enlarged, with a
+    leader line back to the original node, so interface alignment is inspectable.
+    """
+    zoomed = [n for n in spec.get("nodes", []) if n.get("zoom") and n["id"] in rects]
+    if not zoomed:
+        return []
+    infos = []
+    k = 0
+    for n in zoomed:
+        x, y, w, h = rects[n["id"]]
+        cx, cy = x + w / 2, y + h / 2
+        iw, ih = 0.22, 0.16
+        ix = 0.74 if cx < 0.5 else 0.04
+        iy = 0.04 + k * (ih + 0.03)
+        k += 1
+        ax.add_patch(Rectangle((ix, iy), iw, ih, fill=True, fc="#fffde7", ec="#8a6d00",
+                               lw=1.0, ls="--", zorder=6))
+        ax.annotate("", xy=(cx, cy), xytext=(ix + iw / 2, iy + ih / 2),
+                    arrowprops=dict(arrowstyle="-", color="#8a6d00", lw=0.8, ls=":"), zorder=5)
+        ax.text(ix + 0.01, iy + ih - 0.015, f'zoom: {n.get("label", n["id"])}', ha="left", va="top",
+                fontsize=7.5, color="#5d4000", zorder=7)
+        ports = n.get("ports") or []
+        for pi, port in enumerate(ports):
+            ax.text(ix + 0.01, iy + ih - 0.05 - pi * 0.03, f'  • {port}', ha="left", va="top",
+                    fontsize=6.5, color="#333333", zorder=7)
+        infos.append({"node": n["id"], "ports": ports, "inset": [round(ix, 3), round(iy, 3), iw, ih]})
+    return infos
+
+
 def _legend(ax, spec):
     handles = []
     for item in spec.get("legend", []):
@@ -270,6 +304,9 @@ def draw(spec, out_prefix):
     for n in spec.get("nodes", []):
         if n["id"] in rects:
             _draw_node(ax, n, rects[n["id"]], fs)
+    zoom_info = _draw_zoom_inset(ax, spec, rects)
+    if zoom_info:
+        spec["zoom_insets"] = zoom_info
     _legend(ax, spec)
     fig.tight_layout()
     return _save(fig, spec, out_prefix)
@@ -312,6 +349,72 @@ def verify(spec, out_prefix):
     for n in nodes:
         if n["id"] not in touched and n.get("type") not in TERMINAL_TYPES:
             problems.append(f'isolated node {n["id"]} (no connection)')
+    # --- step numbering must be contiguous and match declared sequence ---
+    if spec.get("mode", "flow") == "flow":
+        steps = sorted({n.get("step") for n in nodes if n.get("step") is not None})
+        if steps:
+            expected = list(range(steps[0], steps[0] + len(steps)))
+            if steps != expected:
+                problems.append(f'step numbering not contiguous: {steps} (expected {expected})')
+        # nodes claiming the same step are parallel branches: record, do not flag
+        by_step = {}
+        for n in nodes:
+            if n.get("step") is not None:
+                by_step.setdefault(n["step"], []).append(n["id"])
+        parallel = {k: v for k, v in by_step.items() if len(v) > 1}
+    else:
+        parallel = {}
+    # --- dangling arrows: an edge endpoint must exist; a terminal node must have an inlet ---
+    ids_set = set(ids)
+    for e in spec.get("edges", []):
+        if e.get("from") not in ids_set or e.get("to") not in ids_set:
+            problems.append(f'dangling edge {e.get("from")}->{e.get("to")} (endpoint missing)')
+    in_deg = {i: 0 for i in ids_set}
+    for e in spec.get("edges", []):
+        if e.get("to") in in_deg:
+            in_deg[e["to"]] += 1
+    for n in nodes:
+        if n.get("type") in TERMINAL_TYPES and in_deg.get(n["id"], 0) == 0:
+            problems.append(f'terminal node {n["id"]} has no inlet (dangling terminal)')
+    # --- route mode: dependencies must flow forward between stages ---
+    if spec.get("mode") == "route":
+        # every stage should declare a milestone and an output; inputs must be
+        # outputs of an earlier stage (progression, not a flat list)
+        st_meta = spec.get("stage_meta") or {}
+        stage_order = list(spec.get("stages") or [])
+        produced = set()
+        for st in stage_order:
+            meta = st_meta.get(st, {})
+            if not meta.get("milestone"):
+                problems.append(f'stage "{st}" lacks a milestone')
+            if not meta.get("output"):
+                problems.append(f'stage "{st}" lacks an output')
+            for inp in meta.get("inputs", []):
+                if inp not in produced:
+                    problems.append(f'stage "{st}" input "{inp}" is not produced by an earlier stage')
+            produced |= set(meta.get("output") if isinstance(meta.get("output"), list) else [meta.get("output")])
+        pos = {st: i for i, st in enumerate(stage_order)}
+        for e in spec.get("edges", []):
+            a = next((n for n in nodes if n["id"] == e.get("from")), None)
+            b = next((n for n in nodes if n["id"] == e.get("to")), None)
+            if a and b and stage_order:
+                if pos.get(a.get("stage"), -1) > pos.get(b.get("stage"), -1):
+                    problems.append(f'route dependency {e["from"]}->{e["to"]} goes backward across stages')
+    # --- split/merge bookkeeping (task direction 3): declared splits/merges must match topology ---
+    out_deg = {i: 0 for i in ids_set}
+    for e in spec.get("edges", []):
+        if e.get("from") in out_deg:
+            out_deg[e["from"]] += 1
+    splits = {i for i, d in out_deg.items() if d > 1}
+    merges = {i for i, d in in_deg.items() if d > 1}
+    for n in nodes:
+        declared = n.get("junction")
+        actual = ("split" if n["id"] in splits else "") + ("merge" if n["id"] in merges else "")
+        if declared and declared not in actual:
+            problems.append(f'node {n["id"]} declared junction "{declared}" but topology is "{actual or "plain"}"')
+        if not declared and actual and n.get("type") not in TERMINAL_TYPES:
+            # implicit split/merge is allowed but recorded so the legend can explain it
+            pass
     used = ({n.get("type", "step") for n in nodes} |
             {e.get("kind", "flows") for e in spec.get("edges", [])})
     for item in spec.get("legend", []):
@@ -337,7 +440,22 @@ def verify(spec, out_prefix):
                 problems.append("SVG has no editable text")
         except ET.ParseError as exc:
             problems.append(f'invalid SVG: {exc}')
-    report = {"ok": not problems, "problems": problems, "n_nodes": len(nodes),
+    # exported PDF fonts must be embedded (pdffonts when available)
+    font_check = {"checked": False}
+    pdf_path = out_prefix + ".pdf"
+    if shutil.which("pdffonts") and os.path.isfile(pdf_path):
+        try:
+            out = subprocess.run(["pdffonts", pdf_path], capture_output=True, text=True, timeout=60).stdout
+            lines = [l for l in out.splitlines()[2:] if l.strip()]
+            ne = [l.split()[0] for l in lines if l.strip().split()[-1:] == ["no"] or " no " in (" " + " ".join(l.split()) + " ")]
+            font_check = {"checked": True, "n_fonts": len(lines), "not_embedded": ne}
+            if ne:
+                problems.append(f"PDF has non-embedded fonts: {ne}")
+        except Exception as exc:
+            font_check = {"checked": False, "error": str(exc)}
+    report = {"ok": not problems, "problems": problems, "parallel_branches": parallel,
+              "splits": sorted(splits), "merges": sorted(merges), "export_font_check": font_check,
+              "n_nodes": len(nodes),
               "n_edges": len(spec.get("edges", [])), "svg_text_is_editable": editable,
               "font_used": spec.get("font_used"), "files": files}
     with open(out_prefix + "_check.json", "w", encoding="utf-8") as f:
